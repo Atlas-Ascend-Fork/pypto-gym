@@ -1,7 +1,7 @@
 # indexer_prologue_qw
 
 DeepSeek V4.1 indexer 前置 Q/W 投影融合算子（PyPTO-Pro，`@pl.jit`）。一个 MIX kernel 完成两条
-GEMM 路径与一个向量收尾：Q 路径 `qr @ wqb^T`（MXFP8）→ 末尾 `Dr=64` 列的 rotate-half RoPE →
+GEMM 路径与一个向量收尾：Q 路径 `qr @ wqb^T`（MXFP8）→ 末尾 `Dr=64` 列的 interleave RoPE →
 MXFP4 量化打包；W 路径 `softmax_scale * (x @ ww^T)`（BF16）。
 
 ## 产品支持情况
@@ -18,7 +18,8 @@ MXFP4 量化打包；W 路径 `softmax_scale * (x @ ww^T)`（BF16）。
 唯一动态轴 `T ∈ [1, 262144]`。
 
 - **Q 路径**：`qr @ wqb^T` 的 MXFP8 GEMM——E4M3 字节、每 32 个 K 一个 E8M0 块 scale、FP32 累加；
-  随后只对末尾 `Dr=64` 列做 rotate-half RoPE（两半各 32 维）；最后按每 32 列一组做 MXFP4 量化
+  随后只对末尾 `Dr=64` 列做 interleave RoPE（相邻 `(2i, 2i+1)` 通道成一对，表值也按对重复）；
+  最后按每 32 列一组做 MXFP4 量化
   （E2M1 最近邻、`.5` 处远离零；E8M0 对 `amax/6` 向上取整到 2 的幂），每字节打包两个 nibble
   （偶列在低 4 bit）。
 - **W 路径**：`softmax_scale * (x @ ww^T)`，K=`dim=5120`，FP32 累加后统一乘入缩放。
@@ -62,8 +63,8 @@ aclnnStatus aclnnIndexerPrologueQw(void *workspace, uint64_t workspaceSize,
 | `ww` | BF16，**FRACTAL_NZ** | `[32, 5120]` | W 路径权重 |
 | `descale_qr` | FP8E8M0 或 uint8，ND | `[T, 20, 2]` | `qr` 的成对块 scale（40 组 = `1280/32`） |
 | `descale_wqb` | FP8E8M0 或 uint8，ND | `[4096, 20, 2]` | `wqb` 的成对块 scale |
-| `rope_sin` | FP32，ND | `[T, 64]` | rotate-half RoPE 的 sin 表 |
-| `rope_cos` | FP32，ND | `[T, 64]` | rotate-half RoPE 的 cos 表 |
+| `rope_sin` | FP32，ND | `[T, 64]` | interleave RoPE 的 sin 表（相邻两列共享同一角度） |
+| `rope_cos` | FP32，ND | `[T, 64]` | interleave RoPE 的 cos 表（相邻两列共享同一角度） |
 | `softmax_scale` | float（可选） | 标量 | W 路径缩放，默认 `128**-0.5` |
 
 ## 返回值说明
@@ -119,17 +120,13 @@ q, descale_q, w = indexer_prologue_qw(x, qr, wqb, ww, descale_qr, descale_wqb, r
 运行测试与基准：
 
 ```bash
-# ACLNN：构建 + 安装 + 全量交付 10 项
+# ACLNN：构建 + 安装 + 全量 55 项（21 P0 + 24 个 decode 性能 shape + 10 个专项）
 TILE_FWK_DEVICE_ID=0 python3 build_ci.py --pkg-type run --ops indexer_prologue_qw \
-  --soc ascend950 --no-torch-bindings --stest
+  --soc ascend950 --no-torch-bindings --stest --stest-mode aclnn
 
-# JIT：4 项通过（dtype B/非法输入在 jit 模式跳过）
+# JIT：49 项通过，6 skipped（dtype B/非法输入在 jit 模式跳过）
 TILE_FWK_DEVICE_ID=0 python3 -m pytest ops/pro/deepseek_v4_1/indexer_prologue_qw/tests \
   --mode jit -q
-
-# 本地一致性检查（不被 pytest 收集）：21 个 P0 的 ACLNN↔JIT
-TILE_FWK_DEVICE_ID=0 python3 \
-  ops/pro/deepseek_v4_1/indexer_prologue_qw/tests/consistency_check.py
 ```
 
 - 设计（阶段划分、核间/核内切分、Buffer、流水）见 `DESIGN.md`；
@@ -137,7 +134,8 @@ TILE_FWK_DEVICE_ID=0 python3 \
 
 ## 测试覆盖
 
-- 交付 pytest：CPU golden 逐位覆盖 `T=512/1024`；`softmax_scale` 默认、`x` 行数大于 `T`；
-  dtype B（UINT8）；5 个非法输入（ACLNN 侧，含非 NZ `wqb`）。
-- 本地一致性检查 `tests/consistency_check.py`（不被 pytest 收集）：21 个 P0 的 ACLNN 与 JIT
-  三输出逐位一致。
+- 精度矩阵：21 个 SPEC P0 `T`（`T=1` … `262144`，含尾块）+ 24 个 decode 性能 shape
+  （`(B,S)` ∈ `{1,4,6,8,12,16,24,32,48,72,96,192} × {5,6}`，`T=5…1152`）；CPU golden 按行分块
+  比较，JIT 与 ACLNN 两种模式共用同一组用例。
+- 专项：`T=512/1024` golden、`softmax_scale` 默认、`x` 行数大于 `T`；dtype B（UINT8）；
+  5 个非法输入（ACLNN 侧，含非 NZ `wqb`）。

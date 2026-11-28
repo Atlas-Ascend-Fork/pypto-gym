@@ -141,6 +141,13 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
     tilingData.set_softmax_scale(softmaxScale);
 
     const int64_t nTiles = (t + BASE_M - 1) / BASE_M;
+    // Tiling key bits must mirror the kernel's QwKey: WqbL2Bypass at bit0,
+    // DeepWqb at bit1.  Both are 1 only when nTiles <= 1 (T <= BASE_M):
+    // wqb is then read exactly once, so the 5-slot ring and the L2 bypass win;
+    // for nTiles >= 2 wqb is re-read per tile from L2 and the 3-slot ring with
+    // dist=2 prefetch is faster.
+    const int64_t deepWqb = (nTiles <= 1) ? 1 : 0;
+    const int64_t tilingKey = deepWqb | (deepWqb << 1);
     const int64_t wsRows = (nTiles <= SPLIT_W_TILES) ? HB_K * t : 1;
     size_t *workspace = context->GetWorkspaceSizes(1);
     workspace[0] = static_cast<size_t>(wsRows) * static_cast<size_t>(N_HEADS) * sizeof(float);
@@ -154,7 +161,7 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
         blockDim = 1;
     }
 
-    context->SetTilingKey(0);
+    context->SetTilingKey(static_cast<uint64_t>(tilingKey));
     tilingData.SaveToBuffer(context->GetRawTilingData()->GetData(),
                             context->GetRawTilingData()->GetCapacity());
     context->GetRawTilingData()->SetDataSize(tilingData.GetDataSize());

@@ -19,7 +19,7 @@
 Golden 计算清单：
 1. 解码 qr/wqb 的 E4M3 字节 -> FP32，乘以每 32 个元素的 E8M0 块 scale
 2. Y = qr_deq @ wqb_deq^T : [c,K]x[K,N*D] -> [c,N*D]，FP32 累加
-3. Qp = reshape(Y, [c,N,D])；对末尾 Dr=64 列做 rotate-half RoPE
+3. Qp = reshape(Y, [c,N,D])；对末尾 Dr=64 列做 interleave RoPE（相邻偶奇通道成对）
 4. 沿 D 做 MXFP4 量化（每 32 一组）：amax -> E8M0 向上取整 scale -> E2M1
    nibble，每字节打包两个（偶数列在低 nibble）
 5. descale_q = E8M0 指数，形状 (c,N,ceil(D/64),2)，不足用 127 填充
@@ -27,6 +27,7 @@ Golden 计算清单：
 """
 
 import logging
+import math
 
 import torch
 
@@ -116,36 +117,40 @@ def _fp32_scale_to_e8m0(scale):
     return torch.where(zero, torch.zeros_like(exp_bits), exp_bits).to(torch.uint8)
 
 
-def _rotate_half(x):
-    """rotate-half：对最后一维取前后半并返回 ``concat(-x2, x1)``。
+def _rotate_interleave(x):
+    """interleave：相邻偶奇通道成对旋转，返回 ``(-x1, x0)`` 展开。
 
-    参数：``x`` 最后一维长度为偶数，``half = 最后一维/2``。
+    参数：``x`` 最后一维长度为偶数。
 
     数据流：RoPE 内部辅助；在 ``_apply_rope_inplace`` 中与 ``pe`` 组合。
     """
-    half = x.shape[-1] // 2
-    x1, x2 = x[..., :half], x[..., half:]
-    return torch.cat((-x2, x1), dim=-1)
+    if x.shape[-1] % 2:
+        raise ValueError(f"interleaved RoPE needs an even width, got {x.shape[-1]}")
+    pair = x.reshape(*x.shape[:-1], -1, 2)
+    return torch.stack((-pair[..., 1], pair[..., 0]), dim=-1).reshape_as(x)
 
 
 def _apply_rope_inplace(q, rope_sin, rope_cos):
-    """对 D 的最后 Dr 列做就地 rotate-half RoPE。q 形状 (T, N, D)。
+    """对 D 的最后 Dr 列做就地 interleave RoPE。q 形状 (T, N, D)。
 
-    职责：``q[..., -Dr:] = pe * cos + rotate_half(pe) * sin``，就地改写。
+    职责：``q[..., -Dr:] = pe * cos + rotate_interleave(pe) * sin``，就地改写。
 
     参数：
         q (FP32[T, N, D])：待旋转的 Q（会被就地修改并返回）。
-        rope_sin / rope_cos (FP32[T, Dr])：sin/cos，内部 unsqueeze 到 (T,1,Dr)。
+        rope_sin / rope_cos (FP32[T, Dr])：sin/cos，内部 unsqueeze 到 (T,1,Dr)；
+            相邻两列共享同一角度。
 
     数据流：RoPE 在 golden 主循环内紧跟 GEMM reshape 之后调用。
     """
     dr = int(rope_sin.shape[-1])
     if dr == 0:
         return q
+    if dr % 2:
+        raise ValueError(f"Dr must be even, got {dr}")
     pe = q[..., -dr:]
     cos = rope_cos.to(torch.float32).unsqueeze(1)
     sin = rope_sin.to(torch.float32).unsqueeze(1)
-    q[..., -dr:] = pe * cos + _rotate_half(pe) * sin
+    q[..., -dr:] = pe * cos + _rotate_interleave(pe) * sin
     return q
 
 
@@ -327,7 +332,7 @@ def make_case(t, device, seed):
 
     职责：固定随机种子，生成 qr/wqb（E4M3 字节视图）、x/ww（BF16）、
     descale_qr/descale_wqb（paired E8M0），以及由 theta 的 cos/sin 得到的
-    rope_cos/rope_sin。
+    rope_cos/rope_sin；theta 按 interleave 约定每对相邻列共享同一角度。
 
     参数：
         t (int)：该 case 的 ``T``。
@@ -354,7 +359,8 @@ def make_case(t, device, seed):
     ww = torch.randn((N_HEADS, 5120), dtype=torch.float32, device=device).to(torch.bfloat16)
     descale_qr = _make_paired_scale(t, 1280, device)
     descale_wqb = _make_paired_scale(4096, 1280, device)
-    theta = torch.rand((t, DR), dtype=torch.float32, device=device) * 2.0 - 1.0
+    theta = torch.rand((t, DR // 2), dtype=torch.float32, device=device) * 2.0 * math.pi
+    theta = theta.repeat_interleave(2, dim=-1)
     rope_cos = torch.cos(theta)
     rope_sin = torch.sin(theta)
     return (

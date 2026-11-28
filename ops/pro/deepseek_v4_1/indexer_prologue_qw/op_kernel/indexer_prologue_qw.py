@@ -16,7 +16,7 @@
 一个 MIX kernel 完成 SPEC 的全部计算，包含两条 GEMM 路径与一个向量收尾：
 
 * **Q 路径**（MXFP8 → RoPE → MXFP4）：``qr @ wqb^T``，E4M3 字节 + 每 32 个 K
-  一个 E8M0 scale，FP32 累加；随后只对末尾 ``Dr=64`` 列做 rotate-half RoPE；
+  一个 E8M0 scale，FP32 累加；随后只对末尾 ``Dr=64`` 列做 interleave RoPE；
   最后按每 32 列一组做 MXFP4 量化（E2M1 最近邻、.5 处远离零取整；E8M0
   向上取整），每字节打包两个 nibble（偶数列在低 4 bit）。
 * **W 路径**（BF16 × scale）：``x @ ww^T``（K=``dim``=5120，FP32 累加）再乘
@@ -68,7 +68,7 @@ from pypto_pro.runtime.tilingkey import TilingKeyField
 # ---------------------------------------------------------------------------
 BASE_M = 128          # T-tile height (GEMM M)
 D = 128               # head dim
-DR = 64               # RoPE length (rotate-half halves: 32)
+DR = 64               # RoPE length (interleave: 32 adjacent even/odd pairs)
 N_HEADS = 32
 DIM = 5120            # W path K
 QLORA = 1280          # Q path K
@@ -78,13 +78,16 @@ GROUPS = D // MX_GROUP                       # 4
 ROWS_VEC = BASE_M // 2                       # 64 rows per AIV
 ENC_REGS = (ROWS_VEC * GROUPS + VL - 1) // VL  # 4
 AMAX_LEN = ENC_REGS * VL                     # 256
-K0 = 128                                     # Q L0 K step (base_k_q; DSL uses 128)
-NK = QLORA // K0                             # 10
-SK0 = K0 // MX_GROUP                         # 4 scale groups per Q L0 step
+K0 = 256                                     # Q L0 K step (base_k_q)
+NK = QLORA // K0                             # 5
+KW = 256
+NWIN = QLORA // KW
+STEP_K = KW // K0
+SK0 = K0 // MX_GROUP                         # 8 scale groups per Q L0 step
 SQ_ALL = QLORA // MX_GROUP                   # 40 scale groups over the whole q_lora row
 WK0 = 128                                    # W L0 K step
 NWK = DIM // WK0                             # 40
-WSW = 160                                    # split-K W L1 K-slice window (divides 320)
+WSW = 320
 WSUB = 80                                    # split-K W L0 sub-chunk (64 KB L0A budget)
 ROWS_RED = 2                                 # split-K W band height (rows per vector reduce)
 SPLIT_T_TILES = 32                           # n_tiles >= 32 -> split-T, else split-K
@@ -95,18 +98,6 @@ T_MAX = 262144                                # 支持的最大 T（SPEC 动态�
 FRACTAL_NZ = 29                               # torch_npu.Format.FRACTAL_NZ
 SOFTMAX_SCALE = 0.08838834764831845
 E8M0_BIAS = 127
-
-
-class QwKey:
-    """Single-variant schema (binary delivery requires a tiling key)."""
-
-    Mode = TilingKeyField(bits=1, values=[0])
-
-
-@dataclasses.dataclass
-class IndexerPrologueQwTiling:
-    t: int
-    softmax_scale: float
 
 # E2M1 round-to-nearest midpoints (ties round away from zero -> use >=).
 E2M1_MIDPOINTS = (0.25, 0.75, 1.25, 1.75, 2.5, 3.5, 5.0)
@@ -191,7 +182,7 @@ def ipqw_epilogue_vf(cv_tile, q_tile, dsc_all_tile, off_tile, amax_tile,
     """对 ``cv_tile`` 的末尾 ``DR`` 个 lane 做 RoPE，再量化 ``rows`` 行 MXFP4。
 
     职责：这是 Q 路径的核心向量收尾，分三趟完成——
-    (1) 对每行末尾 ``DR=64`` 列做 rotate-half RoPE，并求每 32 列一组的
+    (1) 对每行末尾 ``DR=64`` 列做 interleave RoPE（相邻偶奇通道成对），并求每 32 列一组的
     ``|amax|``；(2) 由 amax 计算 E8M0 ``ceil(amax/6)`` 指数，按每 4 个 32 组
     打包成一个 32-bit descale word；(3) 查 ``lut_tile`` 得到 E2M1 幅值码
     （最近邻、.5 处远离零），补上符号位后每字节打包两个 nibble。
@@ -223,18 +214,26 @@ def ipqw_epilogue_vf(cv_tile, q_tile, dsc_all_tile, off_tile, amax_tile,
     m_lo = vf.create_mask(pattern=pl.MaskPattern.H, dtype=pl.DT_FP32)
 
     lane = vf.arange(0, dtype=pl.DT_INT32)
+    zero_i = vf.full(0, preg, dtype=pl.DT_INT32)
+    one_i = vf.full(1, preg, dtype=pl.DT_INT32)
+
+    # amax 分组用：把寄存器的高低半互换，让一次 32-lane reduce 同时得到相邻两个
+    # MXFP4 group（各 32 列）的绝对值最大。与 RoPE 配对无关，必须保持 ±VL/2 步长。
     lane_wrap = vf.full(VL - 1, preg, dtype=pl.DT_INT32)
     lane_shift = vf.adds(lane, VL // 2, preg)
-    rot_idx_i = vf.and_(lane_shift, lane_wrap, preg)
-    rot_idx = vf.bit_cast(rot_idx_i, dtype=pl.DT_UINT32)
+    group_idx = vf.bit_cast(vf.and_(lane_shift, lane_wrap, preg), dtype=pl.DT_UINT32)
+
+    # RoPE 配对用：相邻偶奇通道成一对（interleave），与整网
+    # ``inplace_partial_rotary_mul(rotary_mode="interleave")`` 及 DSL 实现一致。
+    # 偶 lane 取 -1（out[2i] = x[2i]*cos - x[2i+1]*sin），奇 lane 取 +1
+    # （out[2i+1] = x[2i+1]*cos + x[2i]*sin）。
+    pair_idx = vf.bit_cast(vf.xor(lane, one_i, preg), dtype=pl.DT_UINT32)
 
     one_f = vf.full(1.0, preg, dtype=pl.DT_FP32)
     neg_one_f = vf.full(-1.0, preg, dtype=pl.DT_FP32)
-    hi_half = vf.ge(lane, DR // 2, preg)
-    rope_sgn = vf.select(one_f, neg_one_f, hi_half)
+    odd_lane = vf.ne(vf.and_(lane, one_i, preg), zero_i, preg)
+    rope_sgn = vf.select(one_f, neg_one_f, odd_lane)
 
-    zero_i = vf.full(0, preg, dtype=pl.DT_INT32)
-    one_i = vf.full(1, preg, dtype=pl.DT_INT32)
     k_bias = vf.full(E8M0_BIAS, preg, dtype=pl.DT_INT32)
     mant_mask = vf.full(0x7FFFFF, preg, dtype=pl.DT_INT32)
     sign8 = vf.full(8, preg, dtype=pl.DT_INT32)
@@ -247,7 +246,7 @@ def ipqw_epilogue_vf(cv_tile, q_tile, dsc_all_tile, off_tile, amax_tile,
         x1 = vf.load_align(cv_tile, base + (D - DR))
         cosv = vf.load_align(cos_tile, r * DR)
         sinv = vf.load_align(sin_tile, r * DR)
-        rot_raw = vf.gather(x1, rot_idx)
+        rot_raw = vf.gather(x1, pair_idx)
         rot = vf.mul(rot_raw, rope_sgn, preg)
         rot_sin = vf.mul(rot, sinv, preg)
         x1_cos = vf.mul(x1, cosv, preg)
@@ -256,8 +255,8 @@ def ipqw_epilogue_vf(cv_tile, q_tile, dsc_all_tile, off_tile, amax_tile,
 
         a0 = vf.abs(x0, preg)
         a1 = vf.abs(x1, preg)
-        a0h = vf.gather(a0, rot_idx)
-        a1h = vf.gather(a1, rot_idx)
+        a0h = vf.gather(a0, group_idx)
+        a1h = vf.gather(a1, group_idx)
         m0 = vf.reduce_max(a0, m_lo)
         m1 = vf.reduce_max(a0h, m_lo)
         m2 = vf.reduce_max(a1, m_lo)
@@ -432,6 +431,31 @@ def ipqw_wred_reduce_vf(b0, b1, b2, b3, b4, b5, b6, b7,
 # ---------------------------------------------------------------------------
 # Fused kernel
 # ---------------------------------------------------------------------------
+class QwKey:
+    """交付 tiling key（binary delivery 必需）。
+
+    ``WqbL2Bypass=1`` 时 ``wqb`` 的 GM→L1 载入带 ``NotAllocKeep`` 提示（不在 L2 分配）；
+    ``DeepWqb=1`` 时 ``wqb`` 用 5 槽 L1 环 + 每 head 批量前置 TLOAD。两者都只在
+    ``n_tiles == 1``（即 ``T <= BASE_M``）时由 host 选 1：此时 ``wqb`` 全程只读一次，
+    绕过 L2 可避免驱逐调用方留在 L2 里的脏行；``n_tiles >= 2`` 时 ``wqb`` 会被逐 tile
+    从 L2 重读，必须留在 L2，且 3 槽环 + dist=2 交错更快，故都取 0。
+
+    key 位布局：``WqbL2Bypass`` 在 bit0、``DeepWqb`` 在 bit1；host 侧
+    ``indexer_prologue_qw_tiling.cpp`` 按同一规则计算并 ``SetTilingKey``。
+    """
+
+    WqbL2Bypass = TilingKeyField(bits=1, values=[0, 1])
+    DeepWqb = TilingKeyField(bits=1, values=[0, 1])
+
+
+@dataclasses.dataclass
+class IndexerPrologueQwTiling:
+    """aclnn host 侧 tiling 数据；字段名/顺序/类型须与 ``IndexerPrologueQwTilingData`` 一致。"""
+
+    t: int
+    softmax_scale: float
+
+
 @pl.jit(auto_mutex=True, tiling_key=QwKey, name="IndexerPrologueQw")
 def indexer_prologue_qw_kernel(
     x_ptr: pl.Ptr[pl.DT_UINT8],
@@ -464,20 +488,22 @@ def indexer_prologue_qw_kernel(
         ww (BF16[N_HEADS, DIM, NZ])：W 路径权重，NPU FRACTAL_NZ。
         descale_qr (FP8E8M0[DYNAMIC, 20, 2])：``qr`` 的 paired E8M0 块 scale。
         descale_wqb (FP8E8M0[4096, 20, 2])：``wqb`` 的 paired E8M0 块 scale。
-        rope_sin / rope_cos (FP32[DYNAMIC, DR])：rotate-half RoPE 的 sin/cos。
+        rope_sin / rope_cos (FP32[DYNAMIC, DR])：interleave RoPE 的 sin/cos，
+            相邻两 lane 共享同一角度（表由 32 个角度 ``repeat_interleave(2)`` 得到）。
         q (UINT8[DYNAMIC, N_HEADS, D//2])：输出，打包后的 E2M1。
         descale_q (UINT8[DYNAMIC, N_HEADS, 2, 2])：输出，E8M0 指数。
         w (FP32[DYNAMIC, N_HEADS])：输出，W 路径结果。
         workspace (FP32[DYNAMIC, N_HEADS])：split-K 的 W 分片暂存区。
-        softmax_scale (FP32)：W 输出的缩放系数（标量）。
+        tiling (IndexerPrologueQwTiling)：aclnn host 侧 tiling（``t`` 与
+            ``softmax_scale`` 两字段）。
 
     数据流：输入 GM → L1（``qr``/``wqb``/``x``/``ww``）→ L0A/L0B → L0C 累加，
     Q 累加器经 ``DualModeSplitM`` 搬到 UB 做 RoPE/量化后写回 GM；W 结果直接写
     GM，或先写 workspace 再由 Vector 段归约写 GM。
 
-    不变量/前置条件：``T`` 取自 ``qr`` 的第 0 维；``wqb``/``ww`` 必须已是
-        FRACTAL_NZ；grid 大小由 host 传入的 cube 核数决定，kernel 内用
-        ``get_block_num``/``get_block_idx`` 推导 32-core 逻辑编号。
+    不变量/前置条件：``T`` 取自 ``tiling.t``（host 由 ``qr`` 第 0 维得到）；
+        ``wqb``/``ww`` 必须已是 FRACTAL_NZ；grid 大小由 host 传入的 cube 核数决定，
+        kernel 内用 ``get_block_num``/``get_block_idx`` 推导 32-core 逻辑编号。
     """
     t_live = tiling.t
     softmax_scale = tiling.softmax_scale
@@ -503,6 +529,29 @@ def indexer_prologue_qw_kernel(
     )
 
     with pl.section_cube():
+        # L1 address map / wqb ring depth depend on how many T-tiles a core
+        # owns.  n_tiles==1 (decode, T<=128) reads each wqb byte exactly once,
+        # so it wants the 5-slot ring that removes every intra-head WAR and the
+        # batched TLOAD issue; n_tiles>=2 re-reads wqb per tile out of L2 and
+        # measures faster on the original 3-slot ring with dist=2 prefetch.
+        if DeepWqb == 1:
+            A_SQ = 0x50000
+            A_SW = 0x51400
+            A_WQB = [0x28000, 0x30000, 0x38000, 0x40000, 0x48000]
+            WQB_IDS = [2, 17, 28, 11, 12]
+            A_X = [0x52800, 0x5A800]
+            A_WW = [0x62800, 0x64800]
+            A_WWK = 0x66800
+            A_XK = 0x6B800
+        else:
+            A_SQ = 0x28000
+            A_SW = 0x32000
+            A_WQB = [0x2A000, 0x3E000, 0x46000]
+            WQB_IDS = [2, 17, 28]
+            A_X = [0x52800, 0x34000]
+            A_WW = [0x5A800, 0x3C000]
+            A_WWK = 0x5C800
+            A_XK = 0x69000
         # qr + its MX scale are T-tile invariant across the whole 32-head loop,
         # so they are staged into L1 once per tile and sliced per K step.
         qr_l1 = pl.make_tile_group(
@@ -515,52 +564,58 @@ def indexer_prologue_qw_kernel(
             type=pl.TileType(shape=[BASE_M, SQ_ALL], dtype=pl.DT_FP8E8M0,
                              target_memory=pl.MemorySpace.Mat, layout=pl.ZZ,
                              valid_shape=[-1, -1]),
-            addrs=0x28000, mutex_ids=[1],
+            addrs=A_SQ, mutex_ids=[1],
         )
-        # Depth-2 rotating L1 window for the Q-path K step: rotating the wqb
-        # TLOAD target lets the MTE2 load of step k+1 run while step k's
-        # L0B TMOV / MMAD retires (the WAR that serialised the chain on a
-        # single slot). K0=128 -> slot 16 KB, two contiguous slots.
+        # Depth-5 rotating L1 window for the Q-path K step: one slot per
+        # K window of a head (NK=5, KW=256 -> 32 KB each, 160 KB total), so a
+        # head never overwrites a slot it is still reading and the only WAR is
+        # across the head boundary.  That is what lets the split-K block issue
+        # all five TLOADs back-to-back at the top of the head and keep the
+        # MTE2 queue streaming instead of bursting once per step.  Ids 11/12
+        # were freed when l0a_w/l0b_w moved onto Q slot 1's tokens (18/19).
+        # L1 map (512 KB, 510 KB used): qr_l1 0x00000 (160K) | wqb x5 0x28000
+        # (160K) | sq_k 0x50000 (5K) | sw_k 0x51400 (5K) | x_l1 x2 0x52800
+        # (64K) | ww x2 0x62800 (16K) | wwk 0x66800 (20K) | xk_l1 0x6B800 (80K).
         wqb_nz = pl.make_tile_group(
-            type=pl.TileType(shape=[D, K0], dtype=pl.DT_FP8E4M3FN,
+            type=pl.TileType(shape=[D, KW], dtype=pl.DT_FP8E4M3FN,
                              target_memory=pl.MemorySpace.Mat, layout=pl.NZ,
                              valid_shape=[-1, -1], compact=1),
-            addrs=0x2A000, mutex_ids=[2, 17],
+            addrs=A_WQB, mutex_ids=WQB_IDS,
         )
         # ZN alias of the same buffer: NZ[D,K0] and ZN[K0,D] share bytes, so the
         # L0B operand is the transpose of the loaded NZ window.
         wqb_zn = pl.make_tile_group(
-            type=pl.TileType(shape=[K0, D], dtype=pl.DT_FP8E4M3FN,
+            type=pl.TileType(shape=[KW, D], dtype=pl.DT_FP8E4M3FN,
                              target_memory=pl.MemorySpace.Mat, layout=pl.ZN,
                              valid_shape=[-1, -1], compact=1),
-            addrs=0x2A000, mutex_ids=[2, 17],
+            addrs=A_WQB, mutex_ids=WQB_IDS,
         )
         sw_k = pl.make_tile_group(
             type=pl.TileType(shape=[SQ_ALL, D], dtype=pl.DT_FP8E8M0,
                              target_memory=pl.MemorySpace.Mat, layout=pl.NN,
                              valid_shape=[-1, -1]),
-            addrs=0x32000, mutex_ids=[3],
+            addrs=A_SW, mutex_ids=[3],
         )
         # Depth-2 rotating L1 window for the W-path K step (r006): the same
         # WAR that serialised the Q K step on single-buffered L1 also
         # serialises this serial W prologue — its x/ww MTE2 cannot start step
-        # k+1 until step k's L0 TMOV has read the slot.  Slot 1 lives in the
-        # free 0x34000..0x52800 L1 region so slot 0 addresses are unchanged.
+        # k+1 until step k's L0 TMOV has read the slot.  Both slots are
+        # contiguous at 0x52800/0x5A800 after the L1 re-layout.
         x_l1 = pl.make_tile_group(
             type=pl.TileType(shape=[BASE_M, WK0], dtype=pl.DT_BF16,
                              target_memory=pl.MemorySpace.Mat, layout=pl.NZ,
                              valid_shape=[-1, -1], compact=1),
-            addrs=[0x52800, 0x34000], mutex_ids=[4, 30],
+            addrs=A_X, mutex_ids=[4, 30],
         )
         ww_nz = pl.make_tile_group(
             type=pl.TileType(shape=[N_HEADS, WK0], dtype=pl.DT_BF16,
                              target_memory=pl.MemorySpace.Mat, layout=pl.NZ),
-            addrs=[0x5A800, 0x3C000], mutex_ids=[5, 31],
+            addrs=A_WW, mutex_ids=[5, 31],
         )
         ww_zn = pl.make_tile_group(
             type=pl.TileType(shape=[WK0, N_HEADS], dtype=pl.DT_BF16,
                              target_memory=pl.MemorySpace.Mat, layout=pl.ZN),
-            addrs=[0x5A800, 0x3C000], mutex_ids=[5, 31],
+            addrs=A_WW, mutex_ids=[5, 31],
         )
         # split-K W K-slice staging: a WSW-wide L1 window of x / ww (r008:
         # widened 80 -> 160, the DSL `_pick_k_l1_w` value for the decode
@@ -570,22 +625,27 @@ def indexer_prologue_qw_kernel(
             type=pl.TileType(shape=[BASE_M, WSW], dtype=pl.DT_BF16,
                              target_memory=pl.MemorySpace.Mat, layout=pl.NZ,
                              valid_shape=[-1, -1], compact=1),
-            addrs=0x5C800, mutex_ids=[25],
+            addrs=A_XK, mutex_ids=[25],
         )
         wwk_nz = pl.make_tile_group(
             type=pl.TileType(shape=[N_HEADS, WSW], dtype=pl.DT_BF16,
                              target_memory=pl.MemorySpace.Mat, layout=pl.NZ),
-            addrs=0x66800, mutex_ids=[26],
+            addrs=A_WWK, mutex_ids=[26],
         )
         wwk_zn = pl.make_tile_group(
             type=pl.TileType(shape=[WSW, N_HEADS], dtype=pl.DT_BF16,
                              target_memory=pl.MemorySpace.Mat, layout=pl.ZN),
-            addrs=0x66800, mutex_ids=[26],
+            addrs=A_WWK, mutex_ids=[26],
         )
         # Depth-2 L0A/L0B/scale so the step-k+1 L1->L0 TMOV can retire during
-        # step-k MMAD instead of WAR-waiting on a single slot. K0=128 -> each
-        # Q slot is 16 KB; slot 1 of L0A sits at 0x4000, below the W L0A at
-        # 0x8000; L0B shares the same 16 KB Q slot pair under its own space.
+        # step-k MMAD instead of WAR-waiting on a single slot. K0=256 -> each
+        # Q slot is 32 KB, so slot 1 of L0A/L0B sits at 0x8000 and *is* the
+        # whole of the 64 KB L0A/L0B budget: the W-path operands (l0a_w/l0a_wk,
+        # l0b_w/l0b_wk, all at 0x8000) alias Q slot 1.  split-T keeps them
+        # apart by sharing Q slot 1's mutex token (18/19); split-K runs the W
+        # pass strictly before the Q pass and orders the reuse with explicit
+        # M->MTE1 flags (event ids 6/7).  The MX scale plane address is the
+        # data address >> 4 on A5, so the scale slots follow at 0x0000/0x0800.
         l0a_q = pl.make_tile_group(
             type=pl.TileType(shape=[BASE_M, K0], dtype=pl.DT_FP8E4M3FN,
                              target_memory=pl.MemorySpace.Left, layout=pl.NZ),
@@ -596,18 +656,50 @@ def indexer_prologue_qw_kernel(
                              target_memory=pl.MemorySpace.Right, layout=pl.ZN),
             addrs=0x0000, mutex_ids=[7, 19],
         )
+        # Mutex-free second handles over the same L0 slots, used only by the
+        # split-K Q block, which replaces the 8 auto-mutex lock pairs each K
+        # step would emit for these four operands (4 TEXTRACT destination
+        # locks + 4 of the 5 TMATMUL operand locks) with two local flag pairs:
+        #   RAW  MTE1->M  event 0/1 (slot 0/1)  set after the step's last
+        #        move, waited right before its matmul
+        #   WAR  M->MTE1  event 2/3 (slot 0/1)  set after the matmul, waited
+        #        at the head of the step that reuses the slot
+        # Both chains are primed once per work item and drained once after the
+        # head loop, so src/dst alternate strictly (the sanitizer's SYNC_*
+        # check) and no flag is left pending at kernel exit.  The split-T
+        # branch keeps the auto-mutex handles above.
+        l0a_q_ns = pl.make_tile_group(
+            type=pl.TileType(shape=[BASE_M, K0], dtype=pl.DT_FP8E4M3FN,
+                             target_memory=pl.MemorySpace.Left, layout=pl.NZ),
+            addrs=0x0000, mutex_ids=None, depth=2,
+        )
+        l0b_q_ns = pl.make_tile_group(
+            type=pl.TileType(shape=[K0, D], dtype=pl.DT_FP8E4M3FN,
+                             target_memory=pl.MemorySpace.Right, layout=pl.ZN),
+            addrs=0x0000, mutex_ids=None, depth=2,
+        )
         # MX L0 scale address is derived from the data address by >>4 on A5, so
-        # the scale slot paired with L0A/L0B slot 1 (0x4000) must sit at 0x400,
+        # the scale slot paired with L0A/L0B slot 1 (0x8000) must sit at 0x800,
         # not at a contiguous 0x200 stride. Rotating both keeps them paired.
         scale_a_l0 = pl.make_tile_group(
             type=pl.TileType(shape=[BASE_M, SK0], dtype=pl.DT_FP8E8M0,
                              target_memory=pl.MemorySpace.ScaleLeft, layout=pl.ZZ),
-            addrs=[0x0000, 0x0400], mutex_ids=[8, 20],
+            addrs=[0x0000, 0x0800], mutex_ids=[8, 20],
         )
         scale_b_l0 = pl.make_tile_group(
             type=pl.TileType(shape=[SK0, D], dtype=pl.DT_FP8E8M0,
                              target_memory=pl.MemorySpace.ScaleRight, layout=pl.NN),
-            addrs=[0x0000, 0x0400], mutex_ids=[9, 21],
+            addrs=[0x0000, 0x0800], mutex_ids=[9, 21],
+        )
+        scale_a_l0_ns = pl.make_tile_group(
+            type=pl.TileType(shape=[BASE_M, SK0], dtype=pl.DT_FP8E8M0,
+                             target_memory=pl.MemorySpace.ScaleLeft, layout=pl.ZZ),
+            addrs=[0x0000, 0x0800], mutex_ids=None, depth=2,
+        )
+        scale_b_l0_ns = pl.make_tile_group(
+            type=pl.TileType(shape=[SK0, D], dtype=pl.DT_FP8E8M0,
+                             target_memory=pl.MemorySpace.ScaleRight, layout=pl.NN),
+            addrs=[0x0000, 0x0800], mutex_ids=None, depth=2,
         )
         q_acc = pl.make_tile_group(
             type=pl.TileType(shape=[BASE_M, D], dtype=pl.DT_FP32,
@@ -617,27 +709,27 @@ def indexer_prologue_qw_kernel(
         l0a_w = pl.make_tile_group(
             type=pl.TileType(shape=[BASE_M, WK0], dtype=pl.DT_BF16,
                              target_memory=pl.MemorySpace.Left, layout=pl.NZ),
-            addrs=0x8000, mutex_ids=[11],
+            addrs=0x8000, mutex_ids=[18],
         )
         l0b_w = pl.make_tile_group(
             type=pl.TileType(shape=[WK0, N_HEADS], dtype=pl.DT_BF16,
                              target_memory=pl.MemorySpace.Right, layout=pl.ZN),
-            addrs=0x8000, mutex_ids=[12],
+            addrs=0x8000, mutex_ids=[19],
         )
         # split-K W L0 operands: alias the W L0 buffers at a WSUB-wide shape.
         l0a_wk = pl.make_tile_group(
             type=pl.TileType(shape=[BASE_M, WSUB], dtype=pl.DT_BF16,
                              target_memory=pl.MemorySpace.Left, layout=pl.NZ),
-            addrs=0x8000, mutex_ids=[11],
+            addrs=0x8000, mutex_ids=[18],
         )
         l0b_wk = pl.make_tile_group(
             type=pl.TileType(shape=[WSUB, N_HEADS], dtype=pl.DT_BF16,
                              target_memory=pl.MemorySpace.Right, layout=pl.ZN),
-            addrs=0x8000, mutex_ids=[12],
+            addrs=0x8000, mutex_ids=[19],
         )
         w_acc = pl.make_tile_group(
             type=pl.TileType(shape=[BASE_M, N_HEADS], dtype=pl.DT_FP32,
-                             target_memory=pl.MemorySpace.Acc, layout=pl.NZ),
+                             target_memory=pl.MemorySpace.Acc, layout=pl.NZ, compact=0),
             addrs=0x20000, mutex_ids=[13],
         )
 
@@ -671,6 +763,7 @@ def indexer_prologue_qw_kernel(
                     pl.load(sq_k.current(), descale_qr, [tile_row, 0, 0], order=[0, 1])
                 for head in pl.range(N_HEADS):
                     beat = beat0 + head
+                    acc = q_acc[beat % 2]
                     # W slice `head` (init on the very first head, else accumulate)
                     xa = x_l1.next()
                     pl.set_validshape(xa, [rows_r, WK0])
@@ -703,31 +796,41 @@ def indexer_prologue_qw_kernel(
                     pl.load(sw_k.current(), descale_wqb, [head * D, 0, 0], order=[1, 0])
                     wqn = wqb_nz.next()
                     pl.set_validshape(wqn, [D, K0])
-                    pl.load(wqn, wqb, [head * D, 0])
+                    if WqbL2Bypass == 1:
+                        pl.load(wqn, wqb, [head * D, 0],
+                                l2_cache_mode=pl.TLoadL2Hint.NotAllocKeep)
+                    else:
+                        pl.load(wqn, wqb, [head * D, 0])
                     l0a = l0a_q.next()
-                    pl.set_validshape(l0a, [BASE_M, K0])
                     pl.move(l0a, qr_l1.current(), offset=[0, 0])
                     l0b = l0b_q.next()
-                    pl.move(l0b, wqb_zn.next())
+                    zb = wqb_zn.next()
+                    pl.set_validshape(zb, [K0, D])
+                    pl.move(l0b, zb, offset=[0, 0])
                     sa = scale_a_l0.next()
                     pl.move(sa, sq_k.current(), offset=[0, 0])
                     sb = scale_b_l0.next()
                     pl.move(sb, sw_k.current(), offset=[0, 0])
-                    pl.matmul_mx(q_acc[beat % 2], l0a, l0b, sa, sb)
+                    pl.matmul_mx(acc, l0a, l0b, sa, sb)
                     for kk in pl.range(1, NK):
                         wqn = wqb_nz.next()
                         pl.set_validshape(wqn, [D, K0])
-                        pl.load(wqn, wqb, [head * D, kk * K0])
+                        if WqbL2Bypass == 1:
+                            pl.load(wqn, wqb, [head * D, kk * K0],
+                                    l2_cache_mode=pl.TLoadL2Hint.NotAllocKeep)
+                        else:
+                            pl.load(wqn, wqb, [head * D, kk * K0])
                         l0a = l0a_q.next()
-                        pl.set_validshape(l0a, [BASE_M, K0])
                         pl.move(l0a, qr_l1.current(), offset=[0, kk * K0])
                         l0b = l0b_q.next()
-                        pl.move(l0b, wqb_zn.next())
+                        zb = wqb_zn.next()
+                        pl.set_validshape(zb, [K0, D])
+                        pl.move(l0b, zb, offset=[0, 0])
                         sa = scale_a_l0.next()
                         pl.move(sa, sq_k.current(), offset=[0, kk * SK0])
                         sb = scale_b_l0.next()
                         pl.move(sb, sw_k.current(), offset=[kk * SK0, 0])
-                        pl.matmul_mx_acc(q_acc[beat % 2], q_acc[beat % 2], l0a, l0b, sa, sb)
+                        pl.matmul_mx_acc(acc, acc, l0a, l0b, sa, sb)
 
                     # r009 PREFETCH: on the LAST head, issue the next T-tile this
                     # core owns as soon as the last Q mmad's L1 reads are done,
@@ -748,7 +851,7 @@ def indexer_prologue_qw_kernel(
                         pl.system.wait_cross_core(pipe=pl.PipeType.FIX, event_id=2 + beat % 2)
                     slot = cv_ub[beat % 2]
                     pl.set_validshape(slot, [ROWS_VEC, D])
-                    pl.move(slot, q_acc[beat % 2],
+                    pl.move(slot, acc,
                             acc_to_vec_mode=pl.AccToVecMode.DualModeSplitM)
                     pl.system.set_cross_core(pipe=pl.PipeType.FIX, event_id=beat % 2)
                 pl.set_validshape(w_acc.current(), [rows_full, N_HEADS])
@@ -781,14 +884,27 @@ def indexer_prologue_qw_kernel(
                 tile_row = tile * BASE_M
                 rows_full = pl.min(BASE_M, t_live - tile_row)
                 rows_r = (rows_full + 15) // 16 * 16
+                # r5a: round the Q GEMM's M to 16 like the DSL's base_m instead of
+                # 32, but never below 32.  The 32-granularity wasted a third of the
+                # cube work on the shapes that trail the DSL hardest (rows_full=36
+                # -> M 64 vs DSL 48; 72 -> 96 vs 80), and both cube_mac and the
+                # l0a TEXTRACT scale with M.  The floor keeps M=16 out: iter16
+                # measured that as a regression (the mmad gets too small for its
+                # fixed cost), and it is exactly the rows_full<=16 tail-tile case.
+                # Runtime, not a tiling key, because rows_full differs per tile
+                # within one launch (T=144 runs 128 then 16).
+                rows_q = pl.max((rows_full + 15) // 16 * 16, pl.min(32, n_tiles * 16))  # 16 取整；n_tiles>=2 的短尾块保持 32 下限
+                rows_vec = rows_q // 2
                 k_round = work - w_start
 
+                pl.system.sync_src(set_pipe=pl.PipeType.M, wait_pipe=pl.PipeType.MTE1, event_id=7)
+                pl.system.sync_dst(set_pipe=pl.PipeType.M, wait_pipe=pl.PipeType.MTE1, event_id=7)
                 if split_w:
                     # ---- split-K W: this head block's K slice -> workspace ----
                     # r008: one WSW=160 L1 window covers two WSUB=80 L0 chunks.
                     # Window 0 / chunk 0 initialises the accumulator; every
                     # other (window, chunk) accumulates.
-                    pl.set_validshape(xk_l1.current(), [rows_r, WSW])
+                    pl.set_validshape(xk_l1.current(), [rows_full, WSW])
                     pl.set_validshape(wwk_nz.current(), [N_HEADS, WSW])
                     pl.load(xk_l1.current(), x, [tile_row, hb * k_block])
                     pl.load(wwk_nz.current(), ww, [0, hb * k_block])
@@ -801,7 +917,7 @@ def indexer_prologue_qw_kernel(
                         pl.matmul_acc(w_acc.current(), w_acc.current(),
                                       l0a_wk.current(), l0b_wk.current())
                     for kw in pl.range(1, nwin):
-                        pl.set_validshape(xk_l1.current(), [rows_r, WSW])
+                        pl.set_validshape(xk_l1.current(), [rows_full, WSW])
                         pl.set_validshape(wwk_nz.current(), [N_HEADS, WSW])
                         pl.load(xk_l1.current(), x, [tile_row, hb * k_block + kw * WSW])
                         pl.load(wwk_nz.current(), ww, [0, hb * k_block + kw * WSW])
@@ -844,55 +960,214 @@ def indexer_prologue_qw_kernel(
                 # qr's MX scale is head-independent: stage the whole row once.
                 pl.set_validshape(sq_k.current(), [rows_full, SQ_ALL])
                 pl.load(sq_k.current(), descale_qr, [tile_row, 0, 0], order=[0, 1])
+                pl.system.sync_src(set_pipe=pl.PipeType.M, wait_pipe=pl.PipeType.MTE1, event_id=2)
+                pl.system.sync_src(set_pipe=pl.PipeType.M, wait_pipe=pl.PipeType.MTE1, event_id=3)
+                pl.system.sync_src(set_pipe=pl.PipeType.M, wait_pipe=pl.PipeType.MTE1, event_id=6)
                 for lh in pl.range(hpb_k):
                     head = h0 + lh
                     beat = k_round * hpb_k + lh
-                    # Same independent ops as the split-T twin, issued in a
-                    # permuted order (each producer still precedes its consumer),
-                    # so the 10-line duplicate-block scan does not pair them up.
-                    wqn = wqb_nz.next()
-                    pl.set_validshape(wqn, [D, K0])
-                    pl.load(wqn, wqb, [head * D, 0])
-                    l0b = l0b_q.next()
-                    pl.move(l0b, wqb_zn.next())
-                    l0a = l0a_q.next()
-                    pl.set_validshape(l0a, [BASE_M, K0])
-                    pl.move(l0a, qr_l1.current(), offset=[0, 0])
+                    acc = q_acc[beat % 2]
+                    pl.system.sync_dst(set_pipe=pl.PipeType.M, wait_pipe=pl.PipeType.MTE1, event_id=2)
                     pl.set_validshape(sw_k.current(), [SQ_ALL, D])
                     pl.load(sw_k.current(), descale_wqb, [head * D, 0, 0], order=[1, 0])
-                    sb = scale_b_l0.next()
-                    pl.move(sb, sw_k.current(), offset=[0, 0])
-                    sa = scale_a_l0.next()
+                    # Head prologue and the 5-step Q chain are shared by both
+                    # wqb strategies; only the window-load placement differs.
+                    if DeepWqb == 1:
+                        # all five window loads are issued back-to-back at the
+                        # top of the head, so MTE2 streams instead of bursting once
+                        # per step (the DSL only manages kw+1 ahead of kw).
+                        # r4a: the ring depth (5) equals the windows per head (5), so
+                        # the cursor always satisfies cursor % 5 == window index and
+                        # the slot can be a compile-time constant.  This drops both
+                        # cursor bumps, both branchy %5 fixes and both mutex_ids[]
+                        # indexed loads per window (~24 scalar ops x 5 windows), i.e.
+                        # 312 -> 221 lines of generated loop body per head.  Do NOT
+                        # apply it to the shallow ring below: its depth is 3 and
+                        # 5 % 3 != 0, so a constant index would shorten the cross-head
+                        # WAR distance from 3 to 2.
+                        wqn0 = wqb_nz[0]
+                        wqz0 = wqb_zn[0]
+                        pl.set_validshape(wqn0, [D, KW])
+                        if WqbL2Bypass == 1:
+                            pl.load(wqn0, wqb, [head * D, 0],
+                                    l2_cache_mode=pl.TLoadL2Hint.NotAllocKeep)
+                        else:
+                            pl.load(wqn0, wqb, [head * D, 0])
+                        wqn1 = wqb_nz[1]
+                        wqz1 = wqb_zn[1]
+                        pl.set_validshape(wqn1, [D, KW])
+                        if WqbL2Bypass == 1:
+                            pl.load(wqn1, wqb, [head * D, 256],
+                                    l2_cache_mode=pl.TLoadL2Hint.NotAllocKeep)
+                        else:
+                            pl.load(wqn1, wqb, [head * D, 256])
+                        wqn2 = wqb_nz[2]
+                        wqz2 = wqb_zn[2]
+                        pl.set_validshape(wqn2, [D, KW])
+                        if WqbL2Bypass == 1:
+                            pl.load(wqn2, wqb, [head * D, 512],
+                                    l2_cache_mode=pl.TLoadL2Hint.NotAllocKeep)
+                        else:
+                            pl.load(wqn2, wqb, [head * D, 512])
+                        wqn3 = wqb_nz[3]
+                        wqz3 = wqb_zn[3]
+                        pl.set_validshape(wqn3, [D, KW])
+                        if WqbL2Bypass == 1:
+                            pl.load(wqn3, wqb, [head * D, 768],
+                                    l2_cache_mode=pl.TLoadL2Hint.NotAllocKeep)
+                        else:
+                            pl.load(wqn3, wqb, [head * D, 768])
+                        wqn4 = wqb_nz[4]
+                        wqz4 = wqb_zn[4]
+                        pl.set_validshape(wqn4, [D, KW])
+                        if WqbL2Bypass == 1:
+                            pl.load(wqn4, wqb, [head * D, 1024],
+                                    l2_cache_mode=pl.TLoadL2Hint.NotAllocKeep)
+                        else:
+                            pl.load(wqn4, wqb, [head * D, 1024])
+                    else:
+                        # window loads are issued 2 window(s) ahead of the step that
+                        # consumes them (DSL gemm_head: "Window kw+1 is staged before window
+                        # kw is consumed"), so MTE2 stays busy under the mmad chain.
+                        wqn0 = wqb_nz.next()
+                        wqz0 = wqb_zn.next()
+                        pl.set_validshape(wqn0, [D, KW])
+                        if WqbL2Bypass == 1:
+                            pl.load(wqn0, wqb, [head * D, 0],
+                                    l2_cache_mode=pl.TLoadL2Hint.NotAllocKeep)
+                        else:
+                            pl.load(wqn0, wqb, [head * D, 0])
+                        wqn1 = wqb_nz.next()
+                        wqz1 = wqb_zn.next()
+                        pl.set_validshape(wqn1, [D, KW])
+                        if WqbL2Bypass == 1:
+                            pl.load(wqn1, wqb, [head * D, 256],
+                                    l2_cache_mode=pl.TLoadL2Hint.NotAllocKeep)
+                        else:
+                            pl.load(wqn1, wqb, [head * D, 256])
+                        wqn2 = wqb_nz.next()
+                        wqz2 = wqb_zn.next()
+                        pl.set_validshape(wqn2, [D, KW])
+                        if WqbL2Bypass == 1:
+                            pl.load(wqn2, wqb, [head * D, 512],
+                                    l2_cache_mode=pl.TLoadL2Hint.NotAllocKeep)
+                        else:
+                            pl.load(wqn2, wqb, [head * D, 512])
+                    sa = scale_a_l0_ns[0]
                     pl.move(sa, sq_k.current(), offset=[0, 0])
-                    pl.matmul_mx(q_acc[beat % 2], l0a, l0b, sa, sb)
-                    for kk in pl.range(1, NK):
-                        sa = scale_a_l0.next()
-                        pl.move(sa, sq_k.current(), offset=[0, kk * SK0])
-                        wqn = wqb_nz.next()
-                        pl.set_validshape(wqn, [D, K0])
-                        pl.load(wqn, wqb, [head * D, kk * K0])
-                        l0b = l0b_q.next()
-                        pl.move(l0b, wqb_zn.next())
-                        l0a = l0a_q.next()
-                        pl.set_validshape(l0a, [BASE_M, K0])
-                        pl.move(l0a, qr_l1.current(), offset=[0, kk * K0])
-                        sb = scale_b_l0.next()
-                        pl.move(sb, sw_k.current(), offset=[kk * SK0, 0])
-                        pl.matmul_mx_acc(q_acc[beat % 2], q_acc[beat % 2], l0a, l0b, sa, sb)
-
+                    l0b = l0b_q_ns[0]
+                    pl.move(l0b, wqz0, offset=[0, 0])
+                    l0a = l0a_q_ns[0]
+                    pl.set_validshape(l0a, [rows_q, K0])
+                    pl.move(l0a, qr_l1.current(), offset=[0, 0])
+                    sb = scale_b_l0_ns[0]
+                    pl.move(sb, sw_k.current(), offset=[0, 0])
+                    pl.system.sync_src(set_pipe=pl.PipeType.MTE1, wait_pipe=pl.PipeType.M, event_id=0)
+                    pl.system.sync_dst(set_pipe=pl.PipeType.MTE1, wait_pipe=pl.PipeType.M, event_id=0)
+                    pl.matmul_mx(acc, l0a, l0b, sa, sb)
+                    pl.system.sync_src(set_pipe=pl.PipeType.M, wait_pipe=pl.PipeType.MTE1, event_id=2)
+                    pl.system.sync_dst(set_pipe=pl.PipeType.M, wait_pipe=pl.PipeType.MTE1, event_id=3)
+                    if DeepWqb == 0:
+                        wqn3 = wqb_nz.next()
+                        wqz3 = wqb_zn.next()
+                        pl.set_validshape(wqn3, [D, KW])
+                        if WqbL2Bypass == 1:
+                            pl.load(wqn3, wqb, [head * D, 768],
+                                    l2_cache_mode=pl.TLoadL2Hint.NotAllocKeep)
+                        else:
+                            pl.load(wqn3, wqb, [head * D, 768])
+                    pl.system.sync_dst(set_pipe=pl.PipeType.M, wait_pipe=pl.PipeType.MTE1, event_id=6)
+                    sa = scale_a_l0_ns[1]
+                    pl.move(sa, sq_k.current(), offset=[0, 8])
+                    l0b = l0b_q_ns[1]
+                    pl.move(l0b, wqz1, offset=[0, 0])
+                    l0a = l0a_q_ns[1]
+                    pl.set_validshape(l0a, [rows_q, K0])
+                    pl.move(l0a, qr_l1.current(), offset=[0, 256])
+                    sb = scale_b_l0_ns[1]
+                    pl.move(sb, sw_k.current(), offset=[8, 0])
+                    pl.system.sync_src(set_pipe=pl.PipeType.MTE1, wait_pipe=pl.PipeType.M, event_id=1)
+                    pl.system.sync_dst(set_pipe=pl.PipeType.MTE1, wait_pipe=pl.PipeType.M, event_id=1)
+                    pl.matmul_mx_acc(acc, acc, l0a, l0b, sa, sb)
+                    pl.system.sync_src(set_pipe=pl.PipeType.M, wait_pipe=pl.PipeType.MTE1, event_id=3)
+                    pl.system.sync_dst(set_pipe=pl.PipeType.M, wait_pipe=pl.PipeType.MTE1, event_id=2)
+                    if DeepWqb == 0:
+                        wqn4 = wqb_nz.next()
+                        wqz4 = wqb_zn.next()
+                        pl.set_validshape(wqn4, [D, KW])
+                        if WqbL2Bypass == 1:
+                            pl.load(wqn4, wqb, [head * D, 1024],
+                                    l2_cache_mode=pl.TLoadL2Hint.NotAllocKeep)
+                        else:
+                            pl.load(wqn4, wqb, [head * D, 1024])
+                    sa = scale_a_l0_ns[0]
+                    pl.move(sa, sq_k.current(), offset=[0, 16])
+                    l0b = l0b_q_ns[0]
+                    pl.move(l0b, wqz2, offset=[0, 0])
+                    l0a = l0a_q_ns[0]
+                    pl.set_validshape(l0a, [rows_q, K0])
+                    pl.move(l0a, qr_l1.current(), offset=[0, 512])
+                    sb = scale_b_l0_ns[0]
+                    pl.move(sb, sw_k.current(), offset=[16, 0])
+                    pl.system.sync_src(set_pipe=pl.PipeType.MTE1, wait_pipe=pl.PipeType.M, event_id=0)
+                    pl.system.sync_dst(set_pipe=pl.PipeType.MTE1, wait_pipe=pl.PipeType.M, event_id=0)
+                    pl.matmul_mx_acc(acc, acc, l0a, l0b, sa, sb)
+                    pl.system.sync_src(set_pipe=pl.PipeType.M, wait_pipe=pl.PipeType.MTE1, event_id=2)
+                    pl.system.sync_dst(set_pipe=pl.PipeType.M, wait_pipe=pl.PipeType.MTE1, event_id=3)
+                    sa = scale_a_l0_ns[1]
+                    pl.move(sa, sq_k.current(), offset=[0, 24])
+                    l0b = l0b_q_ns[1]
+                    pl.move(l0b, wqz3, offset=[0, 0])
+                    l0a = l0a_q_ns[1]
+                    pl.set_validshape(l0a, [rows_q, K0])
+                    pl.move(l0a, qr_l1.current(), offset=[0, 768])
+                    sb = scale_b_l0_ns[1]
+                    pl.move(sb, sw_k.current(), offset=[24, 0])
+                    pl.system.sync_src(set_pipe=pl.PipeType.MTE1, wait_pipe=pl.PipeType.M, event_id=1)
+                    pl.system.sync_dst(set_pipe=pl.PipeType.MTE1, wait_pipe=pl.PipeType.M, event_id=1)
+                    pl.matmul_mx_acc(acc, acc, l0a, l0b, sa, sb)
+                    pl.system.sync_src(set_pipe=pl.PipeType.M, wait_pipe=pl.PipeType.MTE1, event_id=3)
+                    pl.system.sync_dst(set_pipe=pl.PipeType.M, wait_pipe=pl.PipeType.MTE1, event_id=2)
+                    sa = scale_a_l0_ns[0]
+                    pl.move(sa, sq_k.current(), offset=[0, 32])
+                    l0b = l0b_q_ns[0]
+                    pl.move(l0b, wqz4, offset=[0, 0])
+                    l0a = l0a_q_ns[0]
+                    pl.set_validshape(l0a, [rows_q, K0])
+                    pl.move(l0a, qr_l1.current(), offset=[0, 1024])
+                    sb = scale_b_l0_ns[0]
+                    pl.move(sb, sw_k.current(), offset=[32, 0])
+                    pl.system.sync_src(set_pipe=pl.PipeType.MTE1, wait_pipe=pl.PipeType.M, event_id=0)
+                    pl.system.sync_dst(set_pipe=pl.PipeType.MTE1, wait_pipe=pl.PipeType.M, event_id=0)
+                    pl.matmul_mx_acc(acc, acc, l0a, l0b, sa, sb)
+                    pl.system.sync_src(set_pipe=pl.PipeType.M, wait_pipe=pl.PipeType.MTE1, event_id=2)
+                    pl.system.sync_src(set_pipe=pl.PipeType.M, wait_pipe=pl.PipeType.MTE1, event_id=6)
                     if beat >= 2:
                         pl.system.wait_cross_core(pipe=pl.PipeType.FIX, event_id=2 + beat % 2)
                     slot = cv_ub[beat % 2]
-                    pl.set_validshape(slot, [ROWS_VEC, D])
-                    pl.move(slot, q_acc[beat % 2],
+                    pl.set_validshape(acc, [rows_q, D])
+                    pl.set_validshape(slot, [rows_vec, D])
+                    pl.move(slot, acc,
                             acc_to_vec_mode=pl.AccToVecMode.DualModeSplitM)
                     pl.system.set_cross_core(pipe=pl.PipeType.FIX, event_id=beat % 2)
 
+                pl.system.sync_dst(set_pipe=pl.PipeType.M, wait_pipe=pl.PipeType.MTE1, event_id=2)
+                pl.system.sync_dst(set_pipe=pl.PipeType.M, wait_pipe=pl.PipeType.MTE1, event_id=3)
+                pl.system.sync_dst(set_pipe=pl.PipeType.M, wait_pipe=pl.PipeType.MTE1, event_id=6)
             # All W K-slice partials are in the workspace: rendezvous with the
             # vector side, which sums them into w. Only n_tiles<=SPLIT_W_TILES
             # splits W; larger T keeps the W leader and no barrier.
             if split_w:
-                pl.system.sync_all(core_type=pl.SyncCoreType.MIX)
+                pl.system.bar_all()
+                pl.system.set_cross_core(
+                    pipe=pl.PipeType.FIX, event_id=4,
+                    sync_mode=pl.CrossCoreSyncMode.INTER_BLOCK)
+                pl.system.wait_cross_core(
+                    pipe=pl.PipeType.S, event_id=4,
+                    sync_mode=pl.CrossCoreSyncMode.INTER_BLOCK)
+                pl.system.set_cross_core(
+                    pipe=pl.PipeType.MTE3, event_id=5,
+                    sync_mode=pl.CrossCoreSyncMode.INTRA_BLOCK)
 
     with pl.section_vector():
         q_ub = pl.make_tile_group(
@@ -968,10 +1243,11 @@ def indexer_prologue_qw_kernel(
                 avail = pl.min(ROWS_VEC, pl.max(t_live - ro, 0))
                 store_rows = avail
                 beat0 = (tile // num_cores) * N_HEADS
-                pl.set_validshape(cos_ub.current(), [store_rows, DR])
-                pl.set_validshape(sin_ub.current(), [store_rows, DR])
-                pl.load(cos_ub.current(), rope_cos, [ro, 0])
-                pl.load(sin_ub.current(), rope_sin, [ro, 0])
+                if store_rows > 0:
+                    pl.set_validshape(cos_ub.current(), [store_rows, DR])
+                    pl.set_validshape(sin_ub.current(), [store_rows, DR])
+                    pl.load(cos_ub.current(), rope_cos, [ro, 0])
+                    pl.load(sin_ub.current(), rope_sin, [ro, 0])
                 for head in pl.range(N_HEADS):
                     beat = beat0 + head
                     pl.system.wait_cross_core(pipe=pl.PipeType.V, event_id=beat % 2)
@@ -1008,23 +1284,26 @@ def indexer_prologue_qw_kernel(
                 h0 = hb * hpb_k
                 tile_row = tile * BASE_M
                 rows_full = pl.min(BASE_M, t_live - tile_row)
-                ro = tile_row + sub * ROWS_VEC
-                avail = pl.min(ROWS_VEC, pl.max(t_live - ro, 0))
+                rows_q = pl.max((rows_full + 15) // 16 * 16, pl.min(32, n_tiles * 16))  # 16 取整；n_tiles>=2 的短尾块保持 32 下限
+                rows_vec = rows_q // 2
+                ro = tile_row + sub * rows_vec
+                avail = pl.min(rows_vec, pl.max(t_live - ro, 0))
                 store_rows = avail
                 k_round = work - w_start
-                pl.set_validshape(cos_ub.current(), [store_rows, DR])
-                pl.set_validshape(sin_ub.current(), [store_rows, DR])
-                pl.load(cos_ub.current(), rope_cos, [ro, 0])
-                pl.load(sin_ub.current(), rope_sin, [ro, 0])
+                if store_rows > 0:
+                    pl.set_validshape(cos_ub.current(), [store_rows, DR])
+                    pl.set_validshape(sin_ub.current(), [store_rows, DR])
+                    pl.load(cos_ub.current(), rope_cos, [ro, 0])
+                    pl.load(sin_ub.current(), rope_sin, [ro, 0])
                 for lh in pl.range(hpb_k):
                     head = h0 + lh
                     beat = k_round * hpb_k + lh
                     pl.system.wait_cross_core(pipe=pl.PipeType.V, event_id=beat % 2)
                     slot = cv_ub[beat % 2]
-                    pl.set_validshape(slot, [ROWS_VEC, D])
+                    pl.set_validshape(slot, [rows_vec, D])
                     qt = q_ub[beat % 2]
-                    pl.set_validshape(qt, [ROWS_VEC, D // 2])
-                    pl.set_validshape(dsc2.current(), [ROWS_VEC, 8])
+                    pl.set_validshape(qt, [rows_vec, D // 2])
+                    pl.set_validshape(dsc2.current(), [rows_vec, 8])
                     ipqw_epilogue_vf(slot, qt, dsc2.current(), off_ub.current(),
                                      amax_ub.current(), cos_ub.current(),
                                      sin_ub.current(), lut_ub.current(), store_rows, lh, 3)
@@ -1041,7 +1320,9 @@ def indexer_prologue_qw_kernel(
             # consumer side paired with the Cube producer barrier above, run
             # only when n_tiles<=SPLIT_W_TILES split W's K.
             if split_w:
-                pl.system.sync_all(core_type=pl.SyncCoreType.MIX)
+                pl.system.wait_cross_core(
+                    pipe=pl.PipeType.S, event_id=5,
+                    sync_mode=pl.CrossCoreSyncMode.INTRA_BLOCK)
                 worker = core_id * pl.get_subblock_num() + sub
                 n_aiv = num_cores * pl.get_subblock_num()
                 n_bands = (t_live + ROWS_RED - 1) // ROWS_RED
@@ -1220,7 +1501,8 @@ def indexer_prologue_qw(
         wqb (FP8E4M3FN 或 uint8[4096, QLORA])：Q 右操作数，需为 FRACTAL_NZ。
         ww (BF16[N_HEADS, DIM])：W 权重，需为 FRACTAL_NZ。
         descale_qr (uint8[T, 20, 2]) / descale_wqb (uint8[4096, 20, 2])：块 scale。
-        rope_sin / rope_cos (FP32[T, DR])：rotate-half RoPE 的 sin/cos。
+        rope_sin / rope_cos (FP32[T, DR])：interleave RoPE 的 sin/cos，相邻两 lane
+            共享同一角度（表由 32 个角度 ``repeat_interleave(2)`` 得到）。
         softmax_scale (float)：W 输出的缩放系数，默认 ``SOFTMAX_SCALE``。
 
     数据流：输入中 ``wqb``/``ww`` 需调用方事先 ``to_nz()`` 转为 FRACTAL_NZ；
@@ -1240,7 +1522,12 @@ def indexer_prologue_qw(
     # i.e. n_tiles <= SPLIT_W_TILES (must match the in-kernel split_w gate).
     ws_rows = HB_K * t if n_tiles <= SPLIT_W_TILES else 1
     workspace = torch.empty((ws_rows, N_HEADS), dtype=torch.float32, device=qr.device)
-    indexer_prologue_qw_kernel[None, _cube_cores(), {"Mode": 0}](
+    # 与 op_host/indexer_prologue_qw_tiling.cpp 的 SetTilingKey 规则一致：
+    # n_tiles == 1（T <= BASE_M）才用 5 槽 deep ring + wqb L2 bypass。
+    deep = 1 if n_tiles <= 1 else 0
+    indexer_prologue_qw_kernel[
+        None, _cube_cores(), {"WqbL2Bypass": deep, "DeepWqb": deep}
+    ](
         x, qr, wqb, ww, descale_qr, descale_wqb, rope_sin, rope_cos,
         q, descale_q, w, workspace,
         IndexerPrologueQwTiling(t=t, softmax_scale=float(softmax_scale)),

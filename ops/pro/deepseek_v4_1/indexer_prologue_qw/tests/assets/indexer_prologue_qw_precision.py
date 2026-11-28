@@ -250,7 +250,7 @@ def _element_uncertainty(inputs, want, coord, width) -> float:
     参数：``coord=(row, head, col)``；``width=(d, dr)``。
 
     数据流：返回该元素自有的累加展布（RoPE 前的列直接取 base，RoPE 内的列叠加
-        rotate-half 伙伴列的展布与一次 eps）。
+        interleave 伙伴列的展布与一次 eps）。
     """
     row, head, col = coord
     d, dr = width
@@ -258,8 +258,7 @@ def _element_uncertainty(inputs, want, coord, width) -> float:
     if dr == 0 or col < d - dr:
         return base
     local = col - (d - dr)
-    half = dr // 2
-    partner = local + half if local < half else local - half
+    partner = local ^ 1
     cos = abs(float(inputs.rope_cos[row, local]))
     sin = abs(float(inputs.rope_sin[row, local]))
     partner_unc = _gemm_uncertainty(inputs, row, head, partner + d - dr, d)

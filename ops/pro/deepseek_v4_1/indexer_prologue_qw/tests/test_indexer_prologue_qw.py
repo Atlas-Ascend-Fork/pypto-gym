@@ -73,6 +73,60 @@ def _case(t, seed, with_want=True):
     return cpu_args, kwargs, inputs, want
 
 
+_CHUNK_ROWS = 1024
+_INDEX_OF = {t: i for i, (_, t) in enumerate(golden.P0_CASES)}
+
+#: 性能目标 24 个 decode shape 的 (batch, seq)；T = batch * seq。
+BATCHES = (1, 4, 6, 8, 12, 16, 24, 32, 48, 72, 96, 192)
+SEQS = (5, 6)
+_DECODE_CASES = tuple((batch, seq) for batch in BATCHES for seq in SEQS)
+
+
+def _check_case(t, seed, device, chunk_rows=_CHUNK_ROWS):
+    """构造一个 case，在设备上跑完整 ``T``，再按行分块与 CPU golden 比较。
+
+    参数：``t`` 本 case 的 ``T``；``seed`` golden 的随机种子；``device`` 目标 NPU；
+    ``chunk_rows`` 每次比较的行数上限。
+
+    数据流：``golden.make_case`` 造输入 → 设备张量（``wqb``/``ww`` 转 FRACTAL_NZ；
+    aclnn 模式另把 descale 视图转 E8M0）→ ``get_op_caller`` 调用当前模式入口 →
+    逐块 ``verify.compare``。
+    """
+    cpu_args, kwargs = golden.make_case(t, torch.device("cpu"), seed=seed)
+    e4_args = _as_e4m3(cpu_args)
+    inputs = verify.IndexerPrologueQwInputs(
+        softmax_scale=kwargs["softmax_scale"], **dict(zip(_NAMES, e4_args))
+    )
+    mode = get_mode()
+    base = _base_device_args(cpu_args, device)
+    dev = _as_e8m0(base) if mode == "aclnn" else base
+    got = get_op_caller("indexer_prologue_qw")(
+        *dev, softmax_scale=kwargs["softmax_scale"]
+    )
+    torch.npu.synchronize()
+    got_cpu = tuple(o.cpu() for o in got)
+    for start in range(0, t, chunk_rows):
+        stop = min(t, start + chunk_rows)
+        subset = verify.select_rows(inputs, slice(start, stop))
+        want = verify.indexer_prologue_qw_golden(subset)
+        verify.compare(tuple(o[start:stop] for o in got_cpu), want, subset)
+
+
+@pytest.mark.parametrize(
+    ("case_name", "t"), golden.P0_CASES, ids=[n for n, _ in golden.P0_CASES]
+)
+def test_precision_p0(case_name, t):
+    _check_case(t, _INDEX_OF[t] + 1, _device())
+
+
+@pytest.mark.parametrize(
+    ("batch", "seq"), _DECODE_CASES, ids=[f"b{b}-s{s}" for b, s in _DECODE_CASES]
+)
+def test_precision_decode(batch, seq):
+    """24 个性能目标 decode shape 的精度（与 perf 输入同一 seed 规则）。"""
+    _check_case(batch * seq, 2026 + batch * 100003 + seq, _device())
+
+
 @pytest.mark.parametrize(("t", "seed"), [(512, 13), (1024, 13)])
 def test_golden(t, seed):
     device = _device()
