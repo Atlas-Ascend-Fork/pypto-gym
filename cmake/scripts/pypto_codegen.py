@@ -79,9 +79,23 @@ def _prepare_binary_headers(py_file: Path, arch: str) -> Path:
 def _build_native_aicpu(py_file: Path, out_dir: Path, op_file: str, arch: str):
     """Compile the beta AICPU launcher and emit its C ABI declaration."""
     from pypto_pro import ir
-    from pypto_pro.runtime.aicpu_codegen import generate_aicpu_bare_body, generate_aicpu_sources
+    try:  # newer pypto_pro: codegen helpers split into aicpu_codegen
+        from pypto_pro.runtime.aicpu_codegen import generate_aicpu_bare_body, generate_aicpu_sources
+    except ImportError:  # pypto_pro 9.2.1: helpers live in aicpu_compile
+        from pypto_pro.runtime.aicpu_compile import generate_aicpu_bare_body, generate_aicpu_sources
     from pypto_pro.runtime.aicpu_compile import build_aicpu_jit_so
-    from pypto_pro.runtime.opc import pypto_aicpu_codegen as offline
+    try:
+        from pypto_pro.runtime.opc import pypto_aicpu_codegen as offline
+    except ImportError:  # pypto_pro 9.2.1: symbols live in runtime.{jit,platform}
+        from types import SimpleNamespace
+
+        from pypto_pro.runtime.jit import _extract_param_specs, _setup_arch_env
+        from pypto_pro.runtime.platform import normalize_arch
+        offline = SimpleNamespace(
+            _setup_arch_env=_setup_arch_env,
+            normalize_arch=normalize_arch,
+            _extract_param_specs=_extract_param_specs,
+        )
 
     spec = importlib.util.spec_from_file_location(py_file.stem, py_file)
     module = importlib.util.module_from_spec(spec)
@@ -95,12 +109,12 @@ def _build_native_aicpu(py_file: Path, out_dir: Path, op_file: str, arch: str):
     body = generate_aicpu_bare_body(program, arch, kernel.__name__)
     sources = generate_aicpu_sources(body, params, kernel.__name__)
 
-    args_header = out_dir / f"{op_file}_aicpu_args.h"
     kernel_source = out_dir / f"{op_file}_aicpu.cpp"
     host_source = out_dir / f"{op_file}_aicpu_host.cpp"
-    args_header.write_text(sources["args_header"], encoding="utf-8")
     kernel_source.write_text(sources["kernel_source"], encoding="utf-8")
     host_source.write_text(sources["host_source"], encoding="utf-8")
+    if "args_header" in sources:  # newer pypto_pro only: 9.2.1 embeds it in the host TU
+        (out_dir / f"{op_file}_aicpu_args.h").write_text(sources["args_header"], encoding="utf-8")
     declaration = re.search(r'extern "C" uint32_t \w+Run\([^{}]+\)', sources["host_source"])
     if declaration is None:
         raise RuntimeError("native AICPU codegen did not emit its Run ABI")
@@ -137,11 +151,13 @@ def main():
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
+    # 两条 codegen 路径(aicpu-native / binary headers)均为 build-only, 均不依赖真 torch,
+    # stub 需在 aicpu-native 分支 import pypto_pro 之前安装.
+    _install_build_only_torch_stub()
     if args.aicpu_native:
         _build_native_aicpu(py_file, out_dir.resolve(), args.op_file, arch)
         return
 
-    _install_build_only_torch_stub()
     binary_dir = _prepare_binary_headers(py_file, arch)
     shutil.copytree(binary_dir, out_dir, dirs_exist_ok=True)
     copied = sorted(

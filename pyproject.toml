@@ -57,6 +57,7 @@ dev = [
     "pip",
     "build",
     "packaging",
+    "numpy",
     "pytest>=7",
     "pytest-forked",
     "pytest-xdist",

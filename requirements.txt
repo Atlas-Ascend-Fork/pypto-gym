@@ -1,13 +1,33 @@
 # Runtime dependencies for pypto-gym
 # 注：torch / torch_npu 需要用户按照昇腾环境手册单独安装，不从 PyPI 自动拉取。
+# 注：pypto / pypto_pro 由 CANN 环境提供（source set_env.sh 后经 PYTHONPATH 可达，
+#     其 LD_LIBRARY_PATH 亦提供 libprofapi.so 等运行库），不从 PyPI 自动拉取，
+#     故本文件不将其列为可安装项（约定开发/使用前必先 source CANN 环境变量）。
+# 依赖以 pyproject.toml 为准（[build-system].requires / [project].dependencies /
+# [project].optional-dependencies.{dev,tests}），本文件面向源码仓开发场景，
+# 修改依赖时两处保持同步。
 
-# [project] dependencies
-pypto>=0.3.0
+# 构建期依赖（python3 build_ci.py 全链路所需；
+# 对应 [build-system].requires 与 [project].optional-dependencies.dev）
+#   setuptools: python -m build --no-isolation 强制校验 >=70.0.3；
+#               >=70.1 内置 bdist_wheel，无需单独安装 wheel 包
+#   build:      build_ci.py 打包阶段预检（>=1.0.3）
+#   packaging:  build_ci.py 模块级 import（pip 依赖预检解析用）
+#   PyYAML:     cmake configure 期 select_run_ops.py 解析 build_ops.yaml 的硬依赖
+#               （tests 套件亦依赖，与 tests extra 共用）
+#   numpy:      CANN pypto 顶层 import 硬依赖（pypto/op/math.py），codegen 期需要
+setuptools>=70.3.0
+pip
+build>=1.0.3
+packaging
+PyYAML>=6.0
+numpy
+
+# [project] dependencies（运行时）
+# pypto>=0.3.0：不从 PyPI 拉取，由 CANN 环境提供，见顶部注释
 ninja>=1.11
 
 # [project.optional-dependencies] tests
-PyYAML>=6.0
 pytest>=7
 pytest-forked
 pytest-xdist
-numpy

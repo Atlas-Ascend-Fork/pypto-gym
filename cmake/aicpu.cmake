@@ -71,9 +71,15 @@ function(enable_pypto_aicpu_kernel op_file)
         message(FATAL_ERROR "enable_pypto_aicpu_kernel: ARM cross compiler not found: ${GYM_AICPU_ARM_CXX}")
     endif()
 
+    # 定位 CLI 仅需解析 pypto_pro 包路径; 与 pypto_codegen.py / pypto_aicpu_codegen_cli.py 的
+    # build-only stub 对齐: 构建期 codegen 不依赖真 torch 运行时(绑定源码走 runtime JIT),
+    # stub 掉 pypto.cost_model 顶层未受保护的 import torch.
     execute_process(
         COMMAND ${Python3_EXECUTABLE} -c
-                "import os, pypto_pro.runtime.opc as opc; print(os.path.join(os.path.dirname(opc.__file__), 'pypto_aicpu_codegen_cli.py'))"
+                "import sys; from unittest.mock import MagicMock;
+sys.modules['torch'] = MagicMock(name='torch');
+sys.modules['torch_npu'] = MagicMock(name='torch_npu');
+import os, pypto_pro.runtime.opc as opc; print(os.path.join(os.path.dirname(opc.__file__), 'pypto_aicpu_codegen_cli.py'))"
         OUTPUT_VARIABLE _gym_codegen_py
         OUTPUT_STRIP_TRAILING_WHITESPACE
         RESULT_VARIABLE _gym_codegen_rc

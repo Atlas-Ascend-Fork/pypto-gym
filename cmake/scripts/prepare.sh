@@ -28,6 +28,7 @@ while [[ $# -gt 0 ]]; do
     --ascend-cmake-dir) ASCEND_CMAKE_DIR="$2"; shift 2 ;;
     --ascend-compute_unit) ASCEND_COMPUTE_UNIT="$2"; shift 2 ;;
     --ascend-op_name) ASCEND_OP_NAME="$2"; shift 2 ;;
+    --python3) PYTHON3_EXECUTABLE="$2"; shift 2 ;;
     *) echo "unknown arg: $1"; exit 1 ;;
     esac
 done
@@ -36,6 +37,13 @@ convert_string() { echo "$1" | sed 's/::/;/g'; }
 
 CONVERT_ASCEND_COMPUTE_UNIT="$(convert_string ${ASCEND_COMPUTE_UNIT})"
 CONVERT_ASCEND_OP_NAME="$(convert_string ${ASCEND_OP_NAME})"
+
+# 透传主 configure 解析的 Python3, 保证二次构建与入口(build_ci.py)使用同一解释器;
+# 未提供时保持原有 find_package(Python3) 自发现行为(独立手工调用场景).
+PYTHON3_DEFINE=""
+if [[ -n "${PYTHON3_EXECUTABLE}" ]]; then
+    PYTHON3_DEFINE="-DPython3_EXECUTABLE=${PYTHON3_EXECUTABLE}"
+fi
 
 rm -rf "${PATH_TO_BUILD}"
 mkdir -p "${PATH_TO_BUILD}"
@@ -53,5 +61,6 @@ cmake ${PATH_TO_SOURCE} \
     -DASCEND_CMAKE_DIR=${ASCEND_CMAKE_DIR} \
     -DASCEND_COMPUTE_UNIT=${CONVERT_ASCEND_COMPUTE_UNIT} \
     -DASCEND_OP_NAME=${CONVERT_ASCEND_OP_NAME} \
+    ${PYTHON3_DEFINE}
 
 make ${JOB_NUM} prepare_build

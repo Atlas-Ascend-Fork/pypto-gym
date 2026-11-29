@@ -371,12 +371,15 @@ endforeach()
 
 # 二次构建机制: 主 configure 期先跑 prepare.sh(PREPARE_BUILD=ON 的第二次 cmake + make prepare_build),
 # 产出 autogen(ops-info.ini/aclnn 源) 与 impl(adapt py), 供主构建图消费
+# 透传 Python3_EXECUTABLE, 保证二次构建与主构建(含 build_ci.py 入口)使用同一解释器,
+# 避免 find_package(Python3) 在多版本环境(如 /usr/local/bin/python3.x)中漂移.
 if (NOT PREPARE_BUILD AND ENABLE_OPS_KERNEL)
     string(REPLACE ";" "::" EP_ASCEND_OP_NAME "${ASCEND_OP_NAME}")
     execute_process(COMMAND bash ${PYPTO_GYM_SRC_DIR}/cmake/scripts/prepare.sh
             -s ${CMAKE_CURRENT_SOURCE_DIR}
             -b ${CMAKE_BINARY_DIR}/prepare_build
             -p ${ASCEND_CANN_PACKAGE_PATH}
+            --python3 ${Python3_EXECUTABLE}
             --autogen-dir ${ASCEND_AUTOGEN_DIR}
             --binary-out-dir ${ASCEND_BINARY_OUT_DIR}
             --impl-out-dir ${ASCEND_IMPL_OUT_DIR}
