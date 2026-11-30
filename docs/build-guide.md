@@ -106,6 +106,12 @@ python3 build_ci.py --pkg-type whl
 显式 `--ops mega_mhc` 绕过清单，仍按算子目录名选择；多个名称用逗号分隔。
 `whl` 与 `run` 的 `ALL` 均按此清单确定构建与测试范围。
 
+在仓库根目录执行以下命令，可查看当前检出版本的默认构建范围：
+
+```bash
+python3 cmake/scripts/select_run_ops.py --source-root . --format paths
+```
+
 #### 1.3.3. 安装 .run 包
 
 ```bash
