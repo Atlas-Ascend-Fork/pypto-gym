@@ -134,9 +134,9 @@ test_funcs = [
 ## 添加新用例
 
 ```python
-def test_07(device):
+def test_07():
     """batch=4, heads=8, s1=128, s2=256, dim=64"""
-    return run_test(device, batch_size=4, num_heads=8, s1_size=128, s2_size=256, dim=64)
+    return run_test(batch_size=4, num_heads=8, s1_size=128, s2_size=256, dim=64)
 ```
 
 `run_test` 支持的可选参数：
