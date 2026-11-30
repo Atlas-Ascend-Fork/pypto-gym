@@ -30,5 +30,5 @@ zero-token / mixed-width); see `tests/ops/llada2_moe/test_cases.json`.
 
 The kernel is wired into the model through `_moe_infer_pypto()` on
 `LLaDA2MoeSparseMoeBlock` in
-[modeling_llada2_moe.py](../../../transformers/llada2_moe/modeling_llada2_moe.py),
+[modeling_llada2_moe.py](../../../src/pypto_gym/transformers/llada2_moe/modeling_llada2_moe.py),
 gated by the `USE_PTO_EXPERT_FFN` switch (opt-in).

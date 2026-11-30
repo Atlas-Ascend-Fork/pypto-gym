@@ -52,7 +52,7 @@ source env_setup.sh
 ## Integration
 
 The kernel is wired into the model through `PanguEmbeddedModel.forward` in
-[modeling_openpangu_dense.py](../../../transformers/openpangu_v5_7b/modeling_openpangu_dense.py),
+[modeling_openpangu_dense.py](../../../src/pypto_gym/transformers/openpangu_v5_7b/modeling_openpangu_dense.py),
 gated by `USE_PTO_FUSED_LAYER`. Prefill and the disabled case fall back to the
 PyTorch `PanguEmbeddedDecoderLayer`; decode (when enabled) iterates over layers
 and calls `self.fused_layers[i](...)` per layer.

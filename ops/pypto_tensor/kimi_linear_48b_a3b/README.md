@@ -31,7 +31,7 @@ supported envelope (e.g. tensors off the bound NPU).
 ## Integration
 
 The kernel is wired into the model through the
-[modeling_kimi.py](../../../transformers/kimi_linear_48b_a3b/modeling_kimi.py)
+[modeling_kimi.py](../../../src/pypto_gym/transformers/kimi_linear_48b_a3b/modeling_kimi.py)
 dispatch hook: the ops package is injected as
 `sys.modules["kimi_linear_48b_a3b_pto_kernels"]`, exposing `USE_PTO_KDA` (opt-in
 switch, default off) and `kda_chunk_wrapper`; decode uses the unchanged upstream
