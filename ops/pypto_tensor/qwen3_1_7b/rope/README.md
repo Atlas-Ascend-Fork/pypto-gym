@@ -4,6 +4,7 @@
 替代 Qwen3Attention 中 Q/K channel 的 per-head RMSNorm + `apply_rotary_pos_emb`。D=128 head_dim，BF16 精度。
 
 ## 测试
+
 ```bash
 export TILE_FWK_DEVICE_ID=0
 source /usr/local/Ascend/ascend-toolkit/set_env.sh
