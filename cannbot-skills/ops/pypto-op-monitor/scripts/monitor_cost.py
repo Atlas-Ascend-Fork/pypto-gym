@@ -6,7 +6,7 @@
 The metrics extractor behind the skill: it parses the orchestrator transcript plus
 every subagent transcript, charges each wall-clock gap to reasoning, tool execution,
 subagent dispatch/lifecycle, setup, user-wait, or idle, and rolls up the token usage
-recorded in each assistant event (input / cache read / cache write / output) and the
+recorded per response (input / cache read / cache write / output) and the
 Read/Write/Edit file footprint (calls, lines, edit ±lines, distinct files) — per agent,
 per prompt, per stage, and run-wide.
 
@@ -417,6 +417,7 @@ def _apply_edit(by, bucket, fp, added, removed):
 @dataclass
 class ClaudeParseState:
     id2name: dict = field(default_factory=dict)
+    response_usage: dict = field(default_factory=dict)
     previous_ts: object = None
     prompt_id: object = None
     idle_threshold: float = DEFAULT_IDLE_THRESHOLD_S
@@ -478,12 +479,23 @@ def _index_claude_blocks(content, context):
     return result_ids
 
 
-def _apply_claude_usage(rec, usage, active_pid, ts):
+def _apply_claude_usage(usage, response_key, context):
+    """Add only increases in a response's cumulative snapshots, retaining its owner."""
     if not isinstance(usage, dict):
         return
+    rec, active_pid, ts = context.record, context.prompt_id, context.timestamp
     bucket = _ensure_bucket(rec, active_pid, "startup", "", ts)
-    _add_tokens(rec, bucket, {dst: usage.get(src) or 0 for src, dst in USAGE_FIELDS})
     bucket["assistant_events"] += 1
+    add = {dst: usage.get(src) or 0 for src, dst in USAGE_FIELDS}
+    if response_key[0]:
+        owner, previous = context.state.response_usage.setdefault(
+            response_key, (active_pid, {key: 0 for key in add}),
+        )
+        totals = {key: max(previous[key], value) for key, value in add.items()}
+        add = {key: value - previous[key] for key, value in totals.items()}
+        previous.update(totals)
+        bucket = _ensure_bucket(rec, owner, "startup", "", ts)
+    _add_tokens(rec, bucket, add)
 
 
 def _apply_claude_file_result(rec, result, active_pid, ts):
@@ -579,7 +591,10 @@ def parse_transcript(jsonl_path, ctx, index, idle_threshold=DEFAULT_IDLE_THRESHO
         result_ids = _index_claude_blocks(content, block_context)
         if is_assistant:
             rec["assistant_events"] += 1
-        _apply_claude_usage(rec, usage, active_pid, timestamp)
+        response_key = (
+            message.get("id"), event.get("requestId"), message.get("model"),
+        ) if isinstance(message, dict) else (None, None, None)
+        _apply_claude_usage(usage, response_key, block_context)
         _apply_claude_file_result(
             rec, event.get("toolUseResult"), active_pid, timestamp,
         )

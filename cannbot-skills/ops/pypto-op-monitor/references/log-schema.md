@@ -47,12 +47,14 @@ the run.
 
 ### 1.2 Token accounting
 
-Four buckets per assistant event, summed per agent and per prompt (both reconcile exactly to the
+Four token buckets, summed per agent and per prompt (both reconcile exactly to the
 run total): **input** (fresh prompt tokens), **cache_read** (cached context re-read this call —
 cheap and **cumulative**), **cache_write** (tokens written to cache), **output** (generated).
 `total = input + cache_read + cache_write + output`. `cache_read` dwarfs the rest — the growing
 context is re-read every call, not new data; read `input + output` for genuinely fresh tokens. No
 dollar cost is computed.
+
+Claude JSONL can store several content blocks/snapshots for one response. Within each transcript, `(message.id, requestId, message.model)` identifies that response; each token counter contributes only its increase above the largest snapshot already seen. Late zero or partial snapshots do not erase recorded usage. The response retains the prompt that first supplied its usage, even if a replay appears after a later user turn. Records without a message ID retain the legacy per-record sum. Run the Host regression from the repository root with `python -m pytest -q --confcutdir=tests/host tests/host/test_monitor_response_usage.py`; it uses synthetic JSONL and the actual parser/report/CLI, without invoking a model or NPU. Event counts, tool/file processing and timing still include every record; OpenCode accounting is unchanged. This does not deduplicate copied responses across separate transcripts.
 
 **Prompt grouping.** A *prompt* is one user turn. The parser tracks the in-flight turn id and
 attributes each assistant event (and its file-tool calls) to it, keeping the turn's first text as
@@ -165,7 +167,7 @@ persisted). Id-pairing makes attribution robust regardless of parallel interleav
   | `user` (plain prompt) / `attachment`, gap ≤ idle-threshold | **setup** |
   | `user` (plain prompt) / `attachment`, gap > idle-threshold | **idle** |
 
-- **Tokens** — from each assistant event's `message.usage`: `input_tokens` → input,
+- **Tokens** — from each response's `message.usage` snapshots, deduplicated as in §1.2: `input_tokens` → input,
   `cache_read_input_tokens` → cache_read, `cache_creation_input_tokens` → cache_write,
   `output_tokens` → output. (`usage` also carries an `iterations` breakdown; only the top-level
   totals are used, which equal the final iteration.)
