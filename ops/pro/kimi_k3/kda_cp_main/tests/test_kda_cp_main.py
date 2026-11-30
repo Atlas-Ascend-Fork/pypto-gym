@@ -82,6 +82,10 @@ def test_layouts_and_tails(layout, seq_len, batch, nv):
     _run_case(layout, batch, nv, seq_len)
 
 
+def test_bsnd_96_1024():
+    _run_case("BSND", batch=1, nv=96, seq_len=1024)
+
+
 def test_dual_chain_pairs():
     """Cover the multi-item-core path (2*B*Nv > cores)."""
     _run_case("BNSD", 1, 32, 256)
