@@ -65,6 +65,8 @@ def get_theoretical_cores(device_id):
 def parse_swimlane(events):
     """Parse traceEvents to extract per-leafHash core usage and timing.
 
+    Synthetic Fake Core task events are excluded from execution statistics.
+
     Returns:
         tid_to_core: dict mapping tid -> core name
         leafhash_cores: dict mapping leafHash -> set of core names
@@ -81,6 +83,9 @@ def parse_swimlane(events):
     for ev in events:
         if ev.get("ph") != "X":
             continue
+        core_name = tid_to_core.get(ev.get("tid"), "")
+        if "Fake" in core_name:
+            continue
         hint = ev.get("args", {}).get("event-hint", "")
         m = re.search(r"leafHash:(\d+)", hint)
         if not m:
@@ -89,7 +94,6 @@ def parse_swimlane(events):
         if lh == "0":
             continue
 
-        core_name = tid_to_core.get(ev.get("tid"), "")
         name_parts = ev.get("name", "").replace("()", "").split("-")
         psg_id = name_parts[-1] if len(name_parts) >= 5 else "?"
         dur = ev.get("dur", 0)
