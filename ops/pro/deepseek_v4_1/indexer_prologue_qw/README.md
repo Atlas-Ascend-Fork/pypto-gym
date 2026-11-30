@@ -8,7 +8,7 @@ MXFP4 量化打包；W 路径 `softmax_scale * (x @ ww^T)`（BF16）。
 
 | 产品 | 是否支持 |
 |---|---|
-| Ascend 950PR（28 Cube / 56 Vector） | **支持**（ACLNN 交付测试 10 项通过；21 个 P0 的本地 ACLNN↔JIT 一致性通过） |
+| Ascend 950PR（28 Cube / 56 Vector） | **支持**（Torch 绑定 58 passed；ACLNN 55 passed / 3 skipped；JIT 49 passed / 9 skipped） |
 | Ascend 950PR（32 Cube / 64 Vector） | 同一份 kernel/tiling；本轮未单独实测 |
 | 其它产品 | 不支持（kernel 按 A5 的 L0/L1/UB 容量与 VF 指令集实现） |
 
@@ -31,6 +31,8 @@ kernel 内处理，调用者无需补齐。
 
 ## 函数原型
 
+开发期 JIT 入口：
+
 ```python
 from indexer_prologue_qw import indexer_prologue_qw, SOFTMAX_SCALE
 
@@ -40,7 +42,12 @@ q, descale_q, w = indexer_prologue_qw(
 )
 ```
 
-ACLNN 交付入口（无 Torch 绑定）：
+正式 Torch 入口为 `pypto_gym.indexer_prologue_qw`，也可通过
+`torch.ops.pypto_gym.indexer_prologue_qw` 调用。两个入口使用同一签名：8 个输入加可选的
+关键字参数 `softmax_scale`，在绑定内分配输出并返回 `(q, descale_q, w)`。直接使用
+`torch.ops` 前先调用 `pypto_gym.load()` 注册绑定。
+
+ACLNN 交付入口：
 
 ```c
 aclnnStatus aclnnIndexerPrologueQwGetWorkspaceSize(
@@ -90,11 +97,14 @@ aclnnStatus aclnnIndexerPrologueQw(void *workspace, uint64_t workspaceSize,
 - `E2M1` 量化表在**片内**生成（`LUT_LEN=1088` 的中点桶表），不需要 host 传入任何私有输入。
 - 精度要求见 `RESULTS.md`（`pro_scheme_a`：`w` 用 `rtol=atol=2e-2`；`q`/`descale_q` 为整型按位
   比较，并豁免三类量化边界差异）。
-- ACLNN 交付同时接受 `qr`/`wqb` 的 FP8E4M3FN 与 UINT8，以及 `descale_*` 的 FP8E8M0 与 UINT8
-  （dtype B）；`q`/`descale_q` 输出固定 UINT8，`w` 固定 FP32。
-- 本算子不做 Torch 绑定；`build_ops.yaml` 未加入 `ALL`，使用显式 `--ops` 构建。
+- ACLNN 与 Torch 绑定同时接受 `qr`/`wqb` 的 FP8E4M3FN 与 UINT8，以及 `descale_*` 的
+  FP8E8M0 与 UINT8（dtype B）；`q`/`descale_q` 输出固定 UINT8，`w` 固定 FP32。Torch 绑定
+  在 host 侧把两种载体内存视图统一到 FP8 typed 配置后再调用 ACLNN。
+- Torch 绑定源码位于 `torch_extension/`，随 `.run`/whl 一起安装；`build_ops.yaml` 已加入
+  `ALL`，默认构建与 STest 均覆盖该入口。
 - ACLNN 不做 ND→NZ 转换：`wqb`/`ww` 必须由调用方以 `FRACTAL_NZ` 传入，否则属于契约错误
-  （测试桥会拒绝非 NZ 输入）。
+  （测试桥与 Torch 绑定都会拒绝非 NZ 输入）。`descale_q` 是 4-D 输出，绑定会显式置为 ND，
+  避免 torch_npu 默认的 NCHW 标记与 ACLNN 的 ND 支持表不匹配。
 
 ## 调用示例
 
@@ -113,18 +123,36 @@ descale_wqb = torch.randint(120, 128, (4096, 20, 2), dtype=torch.uint8, device="
 rope_sin = torch.randn(T, 64, dtype=torch.float32, device="npu")
 rope_cos = torch.randn(T, 64, dtype=torch.float32, device="npu")
 
-# wqb / ww 需先转为 FRACTAL_NZ（torch_npu.npu_format_cast(ww, 29)）
+# wqb / ww 需先转为 FRACTAL_NZ
+wqb = torch_npu.npu_format_cast(wqb, 29)
+ww = torch_npu.npu_format_cast(ww, 29)
 q, descale_q, w = indexer_prologue_qw(x, qr, wqb, ww, descale_qr, descale_wqb, rope_sin, rope_cos)
+```
+
+正式 Torch 绑定入口需要先安装带绑定的 `.run`/whl；直接使用 `torch.ops` 前还要
+`pypto_gym.load()`：
+
+```python
+import pypto_gym
+
+pypto_gym.load()
+q, descale_q, w = pypto_gym.indexer_prologue_qw(
+    x, qr, wqb, ww, descale_qr, descale_wqb, rope_sin, rope_cos)
+# 等价：torch.ops.pypto_gym.indexer_prologue_qw(...)
 ```
 
 运行测试与基准：
 
 ```bash
-# ACLNN：构建 + 安装 + 全量 55 项（21 P0 + 24 个 decode 性能 shape + 10 个专项）
+# Torch 绑定：构建 + 安装 + 全量 torch 模式（manifest 命中后自动选择，58 passed）
+TILE_FWK_DEVICE_ID=0 python3 build_ci.py --pkg-type run --ops indexer_prologue_qw \
+  --soc ascend950 --stest
+
+# ACLNN：构建 + 安装 + 全量（58 项中 3 个 torch-only 用例跳过）
 TILE_FWK_DEVICE_ID=0 python3 build_ci.py --pkg-type run --ops indexer_prologue_qw \
   --soc ascend950 --no-torch-bindings --stest --stest-mode aclnn
 
-# JIT：49 项通过，6 skipped（dtype B/非法输入在 jit 模式跳过）
+# JIT：不安装产物，直接跑 op_kernel 源码（58 项中 9 个非 JIT 用例跳过）
 TILE_FWK_DEVICE_ID=0 python3 -m pytest ops/pro/deepseek_v4_1/indexer_prologue_qw/tests \
   --mode jit -q
 ```
@@ -136,6 +164,7 @@ TILE_FWK_DEVICE_ID=0 python3 -m pytest ops/pro/deepseek_v4_1/indexer_prologue_qw
 
 - 精度矩阵：21 个 SPEC P0 `T`（`T=1` … `262144`，含尾块）+ 24 个 decode 性能 shape
   （`(B,S)` ∈ `{1,4,6,8,12,16,24,32,48,72,96,192} × {5,6}`，`T=5…1152`）；CPU golden 按行分块
-  比较，JIT 与 ACLNN 两种模式共用同一组用例。
+  比较，JIT、ACLNN、Torch 绑定三种模式共用同一组用例。
 - 专项：`T=512/1024` golden、`softmax_scale` 默认、`x` 行数大于 `T`；dtype B（UINT8）；
-  5 个非法输入（ACLNN 侧，含非 NZ `wqb`）。
+  5 个非法输入（含非 NZ `wqb`）；Torch 绑定额外比较两个正式入口逐位一致，并覆盖
+  `softmax_scale` 类型/有限性拒绝与 Meta 形状推断。

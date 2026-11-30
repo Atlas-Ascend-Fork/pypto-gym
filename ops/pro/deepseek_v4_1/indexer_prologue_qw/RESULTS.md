@@ -8,12 +8,13 @@
 
 | 类别 | 覆盖内容 |
 |---|---|
-| P0 精度矩阵 | 21 个 SPEC P0 `T`（`T=1` … `262144`，含尾块），JIT/ACLNN 两模式共用；CPU golden 按行分块逐位比较 |
+| P0 精度矩阵 | 21 个 SPEC P0 `T`（`T=1` … `262144`，含尾块），JIT/ACLNN/Torch 三模式共用；CPU golden 按行分块逐位比较 |
 | decode 性能 shape | 24 个 `(B,S)` = `{1,4,6,8,12,16,24,32,48,72,96,192} × {5,6}`（`T=5…1152`），与性能采集同一 seed 规则 |
 | golden | `T=512/1024` 与 CPU golden 逐位比较 |
 | 边界/可选 | `softmax_scale` 默认值、`x` 行数大于 `T` |
 | dtype B | `T=512` 使用 UINT8 `qr`/`wqb`/`descale_*` |
 | 非法输入 | `T=0`、`x` 行数不足、`qr` dtype、`descale` 形状、非 NZ `wqb` |
+| Torch 绑定 | 两个正式入口逐位一致；`softmax_scale` 类型/有限性拒绝；Meta 形状推断 |
 | 性能对比 | 24 个 decode shape，ACLNN vs DSL（15 会话，msprof Task Duration） |
 
 ## 精度标准
@@ -31,13 +32,17 @@
   `T=512/1024` golden 为准。
 - 比较器自身在 `tests/assets/indexer_prologue_qw_precision.py` 内自包含，语义与参考比较器等价。
 
-## ACLNN 交付验证
+## 交付验证
 
-- 交付 ACLNN `55 passed`（28 AIC）：21 个 P0 + 24 个 decode 性能 shape + `T=512/1024` golden +
-  默认 scale + extra x rows + dtype B（UINT8）+ 5 个非法输入拒绝用例（含非 NZ `wqb`）。
-- 同一组用例在 `--mode jit` 下 `49 passed, 6 skipped`（dtype B 与 5 个非法输入是 ACLNN 专项）。
+- Torch 绑定 `58 passed`（28 AIC）：21 个 P0 + 24 个 decode 性能 shape + `T=512/1024` golden +
+  默认 scale + extra x rows + dtype B（UINT8）+ 5 个非法输入拒绝用例（含非 NZ `wqb`）+
+  两个正式入口逐位一致 + `softmax_scale` 拒绝 + Meta 形状推断。
+- 交付 ACLNN `55 passed, 3 skipped`（28 AIC）：3 个 torch-only 用例在 ACLNN 模式跳过。
+- 同一组用例在 `--mode jit` 下 `49 passed, 9 skipped`（dtype B、5 个非法输入与 3 个 torch-only
+  用例是交付入口专项）。
 - kernel 二进制由同一份源码生成，host 按 `n_tiles<=1` 选择 tiling key 3（`WqbL2Bypass|DeepWqb`）
-  或 0；两种 dtype 变体（FP8E4M3FN/E8M0 与 UINT8）均随 run 包预编译。
+  或 0；两种 dtype 变体（FP8E4M3FN/E8M0 与 UINT8）均随 run 包预编译。Torch 绑定在 host 侧
+  将两种载体统一到 FP8 typed 配置，并把 4-D `descale_q` 输出显式置为 ND 后调用 ACLNN。
 - 性能（ACLNN vs DSL，24 个 decode shape，15 会话）见下节。
 
 ## 性能结果（ACLNN vs DSL，24 个 decode shape）

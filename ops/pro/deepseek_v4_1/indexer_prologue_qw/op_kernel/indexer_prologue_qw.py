@@ -456,7 +456,7 @@ class IndexerPrologueQwTiling:
     softmax_scale: float
 
 
-@pl.jit(auto_mutex=True, tiling_key=QwKey, name="IndexerPrologueQw")
+@pl.jit(auto_mutex=True, tiling_key=QwKey)
 def indexer_prologue_qw_kernel(
     x_ptr: pl.Ptr[pl.DT_UINT8],
     qr_ptr: pl.Ptr[pl.DT_UINT8],

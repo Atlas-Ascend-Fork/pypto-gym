@@ -163,7 +163,7 @@ def test_extra_x_rows_ignored():
     _run_default_scale(512, 13, extra_rows=3)
 
 
-@pytest.mark.skipif(get_mode() != "aclnn", reason="dtype-B contract is checked on the aclnn bridge")
+@pytest.mark.skipif(get_mode() == "jit", reason="dtype-B contract is not exercised by the JIT wrapper")
 def test_b_dtype_uint8():
     t, seed = 512, 13
     device = _device()
@@ -178,7 +178,7 @@ def test_b_dtype_uint8():
     verify.compare(tuple(o.cpu() for o in got), want, inputs)
 
 
-@pytest.mark.skipif(get_mode() != "aclnn", reason="invalid-input checks need the aclnn bridge")
+@pytest.mark.skipif(get_mode() == "jit", reason="invalid-input checks use the ACLNN/Torch contract")
 def test_rejects_t0():
     device = _device()
     cpu_args, kwargs, _, _ = _case(4, 3, with_want=False)
@@ -190,7 +190,7 @@ def test_rejects_t0():
         torch.npu.synchronize()
 
 
-@pytest.mark.skipif(get_mode() != "aclnn", reason="invalid-input checks need the aclnn bridge")
+@pytest.mark.skipif(get_mode() == "jit", reason="invalid-input checks use the ACLNN/Torch contract")
 def test_rejects_short_x():
     device = _device()
     cpu_args, kwargs, _, _ = _case(4, 3, with_want=False)
@@ -201,7 +201,7 @@ def test_rejects_short_x():
         torch.npu.synchronize()
 
 
-@pytest.mark.skipif(get_mode() != "aclnn", reason="invalid-input checks need the aclnn bridge")
+@pytest.mark.skipif(get_mode() == "jit", reason="invalid-input checks use the ACLNN/Torch contract")
 def test_rejects_bad_qr_dtype():
     device = _device()
     cpu_args, kwargs, _, _ = _case(4, 3, with_want=False)
@@ -212,7 +212,7 @@ def test_rejects_bad_qr_dtype():
         torch.npu.synchronize()
 
 
-@pytest.mark.skipif(get_mode() != "aclnn", reason="invalid-input checks need the aclnn bridge")
+@pytest.mark.skipif(get_mode() == "jit", reason="invalid-input checks use the ACLNN/Torch contract")
 def test_rejects_bad_descale_shape():
     device = _device()
     cpu_args, kwargs, _, _ = _case(4, 3, with_want=False)
@@ -223,7 +223,7 @@ def test_rejects_bad_descale_shape():
         torch.npu.synchronize()
 
 
-@pytest.mark.skipif(get_mode() != "aclnn", reason="invalid-input checks need the aclnn bridge")
+@pytest.mark.skipif(get_mode() == "jit", reason="invalid-input checks use the ACLNN/Torch contract")
 def test_rejects_non_nz_wqb():
     device = _device()
     cpu_args, kwargs, _, _ = _case(4, 3, with_want=False)
@@ -232,3 +232,60 @@ def test_rejects_non_nz_wqb():
     with pytest.raises(RuntimeError):
         get_op_caller("indexer_prologue_qw")(*dev, softmax_scale=kwargs["softmax_scale"])
         torch.npu.synchronize()
+
+
+def _device_case(t, seed):
+    cpu_args, kwargs = golden.make_case(t, torch.device("cpu"), seed=seed)
+    return _base_device_args(cpu_args, _device()), kwargs["softmax_scale"]
+
+
+@pytest.mark.skipif(get_mode() != "torch", reason="torch binding entry check")
+def test_torch_packet_matches_frontend():
+    """The two formal Torch entries run the same binary and agree bit-exactly."""
+    import pypto_gym
+
+    dev, scale = _device_case(96, 2026)
+    front = pypto_gym.indexer_prologue_qw(*dev, softmax_scale=scale)
+    packet = torch.ops.pypto_gym.indexer_prologue_qw(*dev, softmax_scale=scale)
+    torch.npu.synchronize()
+    for got, want in zip(packet, front):
+        assert torch.equal(got, want)
+
+
+@pytest.mark.skipif(get_mode() != "torch", reason="torch binding contract check")
+def test_binding_rejects_bad_scale():
+    """The frontend rejects non-scalar/non-finite values; the op rejects NaN."""
+    import pypto_gym
+
+    dev, _ = _device_case(4, 3)
+    for bad in (float("nan"), float("inf"), True, "0.1"):
+        with pytest.raises(ValueError):
+            pypto_gym.indexer_prologue_qw(*dev, softmax_scale=bad)
+    with pytest.raises(RuntimeError):
+        torch.ops.pypto_gym.indexer_prologue_qw(*dev, softmax_scale=float("nan"))
+
+
+@pytest.mark.skipif(get_mode() != "torch", reason="torch binding meta check")
+def test_meta_shape_inference():
+    """The registered Meta kernel derives all three outputs from qr's T."""
+    import pypto_gym
+
+    t = 3
+
+    def meta(shape, dtype):
+        return torch.empty(shape, dtype=dtype, device="meta")
+
+    pypto_gym.indexer_prologue_qw
+    out = torch.ops.pypto_gym.indexer_prologue_qw(
+        meta((t, 5120), torch.bfloat16),
+        meta((t, 1280), torch.float8_e4m3fn),
+        meta((4096, 1280), torch.float8_e4m3fn),
+        meta((32, 5120), torch.bfloat16),
+        meta((t, 20, 2), torch.float8_e8m0fnu),
+        meta((4096, 20, 2), torch.float8_e8m0fnu),
+        meta((t, 64), torch.float32),
+        meta((t, 64), torch.float32),
+    )
+    assert [tuple(o.shape) for o in out] == [(t, 32, 64), (t, 32, 2, 2), (t, 32)]
+    assert [o.dtype for o in out] == [torch.uint8, torch.uint8, torch.float32]
+    assert all(o.device.type == "meta" for o in out)

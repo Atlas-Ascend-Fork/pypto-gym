@@ -12,10 +12,11 @@
 """PyPTO Pro ``indexer_prologue_qw`` operator."""
 
 from .op_kernel.indexer_prologue_qw import (
+    SOFTMAX_SCALE,
     indexer_prologue_qw,
     indexer_prologue_qw_kernel,
 )
 
 __all__ = [
-    "indexer_prologue_qw", "indexer_prologue_qw_kernel",
+    "SOFTMAX_SCALE", "indexer_prologue_qw", "indexer_prologue_qw_kernel",
 ]

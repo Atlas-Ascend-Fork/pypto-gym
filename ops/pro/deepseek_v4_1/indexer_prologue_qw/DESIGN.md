@@ -3,7 +3,7 @@
 单文件 kernel（`op_kernel/indexer_prologue_qw.py`，1625 行）每次调用只启动 **一个**
 `@pl.jit(auto_mutex=True)` MIX kernel；公开 wrapper 仅做校验、分配与一次启动，不含 host 计算。
 
-> 本算子同时提供 JIT 直调与 ACLNN 交付两种入口，二者共用同一份调优 kernel：
+> 本算子同时提供 JIT 直调、Torch 绑定与 ACLNN 交付三种入口，三者共用同一份调优 kernel：
 > `K0=256`、`KW=256` 的 5 槽 `wqb` L1 环（`DeepWqb`）、`rows_q` 16 取整、
 > `w_acc compact=0`；host 按 `n_tiles<=1` 选择 tiling key
 > （`WqbL2Bypass|DeepWqb<<1`，即 0 或 3）。
@@ -82,9 +82,10 @@ W 要么直接写结果，要么先把分片写入 workspace 待归约。
 ## 接口选择
 
 - **对外 API**：ACLNN `aclnnIndexerPrologueQwGetWorkspaceSize` / `aclnnIndexerPrologueQw`
-  （8 个输入、3 个输出、`softmax_scale` 标量）；开发期 JIT 入口
+  （8 个输入、3 个输出、`softmax_scale` 标量）；正式 Torch 入口
+  `pypto_gym.indexer_prologue_qw` / `torch.ops.pypto_gym.indexer_prologue_qw`；开发期 JIT 入口
   `indexer_prologue_qw(x, qr, wqb, ww, descale_qr, descale_wqb, rope_sin, rope_cos, softmax_scale=...)`
-  保留；不做 Torch 绑定。
+  保留。
 - **kernel 入口**：唯一 `indexer_prologue_qw_kernel`，`T` 与地址运行期传入；冻结几何以模块常量
   表达（`DIM/QLORA/N_HEADS/D/DR/BASE_M/…`），编译产物不随 `T` 变化。交付形参为
   `Ptr + workspace + Tiling`，顺序与 `op_host/indexer_prologue_qw_def.cpp` 一致。
@@ -98,6 +99,11 @@ W 要么直接写结果，要么先把分片写入 workspace 待归约。
   无计算、无 reshape。
 - **ACLNN 入口边界**：host tiling 只做参数/形状校验与 workspace 计算；测试桥只构造 aclTensor、
   调用 `aclnnIndexerPrologueQwGetWorkspaceSize` / `aclnnIndexerPrologueQw`，不做 host 计算。
+- **Torch 绑定边界**：`torch_extension/` 中的 C++ 绑定只做契约校验、`torch.empty` 分配与
+  一次 ACLNN 下发；`qr`/`wqb` 接受 E4M3FN 或 UINT8、`descale_*` 接受 E8M0 或 UINT8，
+  host 侧用零拷贝视图统一到 FP8 typed 配置；`descale_q` 分配后显式置为 ND，匹配 ACLNN
+  support list。Python 前端额外校验 `softmax_scale` 为有限标量。`Meta` 实现由 `qr` 的符号
+  维推导三个输出形状。
 
 ## ACLNN 交付 ABI
 
@@ -116,8 +122,9 @@ W 要么直接写结果，要么先把分片写入 workspace 待归约。
 
 ## 测试设计
 
-- golden 与比较器在 JIT/ACLNN 两种模式下共用（interleave RoPE），
-  同一套用例通过 `--mode jit` / `--mode aclnn` 选择入口。
+- golden 与比较器在 JIT/ACLNN/Torch 三种模式下共用（interleave RoPE），
+  同一套用例通过 `--mode jit` / `--mode aclnn` / `--mode torch` 选择入口；Torch 模式另加
+  两个正式入口逐位一致、`softmax_scale` 拒绝与 `Meta` 形状推断专项。
 - 精度矩阵覆盖 21 个 SPEC P0 `T`（`T=1` … `262144`，含尾块），CPU golden 按行分块逐位比较；
   另含 `T=512/1024`、默认 scale、extra x rows、dtype B 和 5 个非法输入（含非 NZ `wqb`）。
 - 尾块专项：`T=33/36/129/144/272/288` 在 aclnn 模式重复执行并逐次比 golden，用于锁定短尾
