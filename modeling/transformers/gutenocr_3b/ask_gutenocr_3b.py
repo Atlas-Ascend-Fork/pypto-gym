@@ -293,10 +293,7 @@ logging.info("\n[Inference]")
 logging.info(f"Warmup ({args.warmup} iters)...")
 with torch.no_grad():
     for i in range(args.warmup):
-        if args.batch > 1:
-            outputs = model.generate(**inputs, max_new_tokens=10, do_sample=False)
-        else:
-            outputs = model.generate(**inputs, max_new_tokens=10, do_sample=False)
+        outputs = model.generate(**inputs, max_new_tokens=10, do_sample=False)
         torch.npu.synchronize()
         if i % 5 == 0 or i == args.warmup - 1:
             logging.info(f"  Warmup {i+1}/{args.warmup}")
