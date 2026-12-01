@@ -34,7 +34,7 @@ while not os.path.isdir(os.path.join(_REPO_ROOT, "src")):
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
-from fused_recurrent_kda_golden import (
+from ling_3_1_fused_recurrent_kda_golden import (
     fused_recurrent_kda_golden_cpu,
 )
 
@@ -43,7 +43,6 @@ from ops.pypto_pro.ling_3_1_flash.fused_recurrent_kda.fused_recurrent_kda_impl i
 )
 
 _DEVICE_ID = int(os.environ.get("TILE_FWK_DEVICE_ID", 0))
-torch.npu.set_device(_DEVICE_ID)
 DEV = torch.device(f"npu:{_DEVICE_ID}")
 D = 128
 SCALE = D ** -0.5
@@ -78,6 +77,7 @@ def _dense_inputs(batch=1, seq_len=4, num_key_heads=1, num_value_heads=2, lb=-1.
 
 @pytest.mark.soc("950")
 def test_fused_recurrent_kda_bsnd():
+    torch.npu.set_device(_DEVICE_ID)
     q, k, v, state, beta, g, a_log, dt_bias, lb = _dense_inputs()
     cpu_state, cpu_out = fused_recurrent_kda_golden_cpu(
         q, k, v, state.clone(), beta, g, SCALE, a_log, dt_bias, lb, "BSND")
