@@ -64,7 +64,9 @@ cannbot-skills/
 │   ├── pypto-api-explore/
 │   ├── pypto-op-design/
 │   ├── pypto-pro-kernel/
-│   └── ...                   # 共 29 个顶层 Skill 子目录
+│   ├── pypto-pro-mc2-op/      # 通算融合（MC2）算子生成与优化
+│   │   └── references/          # 8 篇 Reference（架构/通信/计算/融合/解剖/开发/MoE/性能）；性能卡在 pypto-pro-kernel
+│   └── ...                   # 共 30 个顶层 Skill 子目录
 ├── model/                    # 模型适配与推理优化 Skills
 │   ├── hf-npu-e2e-workflow/
 │   ├── pypto-convert-model/
@@ -98,6 +100,7 @@ cannbot-skills/
 | 断裂点分析与报告类 | `pypto-benchmark-fracture-aggregator`、`pypto-fracture-point-detector`、`pypto-session-dfx-report` | Session 断裂点聚合/检测/复现取证、Issue 文档产出、DFX 报告 |
 | Pro 专属类 | `pypto-pro-golden-generate`、`pypto-pro-environment-check`、`pypto-pro-precision-debug`、`pypto-pro-cann-delivery`、`pypto-pro-docs-search` | PyPTO-Pro 需求、开发、调优与调试、CANN 交付与文档检索 |
 | Pro 核心技能 | `pypto-pro-kernel` | 原生 kernel 开发、验证、调试与优化，内含参考资料、检查工具和样例 |
+| Pro 通算融合 | `pypto-pro-mc2-op` | MC2 的架构、通信、计算、融合、MoE 和验收见 `references/index.md`。分布式性能策略登记在 `pypto-pro-kernel/references/knowledge-cards/index.md`。 |
 | Pro PANKO 调优 | `pypto-pro-op-perf-panko-manual` | 单文件或多文件 JIT 的 NPU 延迟与片上内存优化 |
 
 ### 模型适配（model/）

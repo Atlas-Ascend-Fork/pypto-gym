@@ -70,7 +70,7 @@ python .opencode/skills/pypto-pro-kernel/scripts/check.py links
 
 列表应包含主入口 `pypto-pro-op-orchestrator`，以及 `pypto-pro-op-` 前缀的 `planner`、`coder`、`debugger`、`verifier`、`optimizer`、`tool` 和 `auto-tuner-panko` 七个子代理。普通角色可按需调用；PANKO 使用专用派工协议。`links` 只检查文档链接，不代表数值或性能验证通过。
 
-默认安装两个完整 skill：`pypto-pro-kernel` 和 `pypto-pro-op-perf-panko-manual`。每个目录均包含该 skill 的配套资源和仓库的 `LICENSE`。各工具均通过 agent 指引派工，不安装 PANKO dispatch hook 或 SDK 依赖。更新安装时，旧安装收据中未被修改的 relay hook 与参考文档会备份后撤除；已有依赖、搜索状态和历史派工记录保留。更新后重启 OpenCode，以卸载旧进程已加载的 hook。
+默认安装三个完整 skill：`pypto-pro-kernel`、`pypto-pro-mc2-op`（通算融合）和 `pypto-pro-op-perf-panko-manual`。请勿只复制 `SKILL.md`。每个目录均包含该 skill 的配套资源和仓库的 `LICENSE`。各工具均通过 agent 指引派工，不安装 PANKO dispatch hook 或 SDK 依赖。更新安装时，旧安装收据中未被修改的 relay hook 与参考文档会备份后撤除；已有依赖、搜索状态和历史派工记录保留。更新后重启 OpenCode，以卸载旧进程已加载的 hook。
 
 JSONC 注释、格式和已有选项保留。若同时有 `opencode.json` 和 `opencode.jsonc`，先合并所需设置，备份移走其中一个。已有其他默认 agent 时保留原选择，用下文的 `--agent` 启动本入口。
 

@@ -7,7 +7,7 @@ okf_version: "0.2"
 
 先按[优化工作流](../workflows/optimization.md)实测并定位开销，再选择前提条件与当前负载相符的知识卡，阅读其中的机制、反例和证据。每张卡描述一个可验证的实验方案。判断实现是否可用，要核对当前的 [内核编写约束](../../SKILL.md#constraints-and-workspace-policy)、所装版本的 API 和数值要求。新用例的加速效果需要重新测量。
 
-[CLI 知识卡检索](KERNEL_INTEGRATION.md)只从下方的「有效卡片」表读取清单。可按资源（向量、Cube、内存、流水、标量、同步）、算法变换或递推依赖查找。仅将卡片文件放入目录，不会将其纳入检索。
+[CLI 知识卡检索](KERNEL_INTEGRATION.md)只从下方的「有效卡片」表读取清单。可按资源（向量、Cube、内存、流水、标量、同步、跨 rank 通信）、算法变换或递推依赖查找。仅将卡片文件放入目录，不会将其纳入检索。
 
 <a id="active-items"></a>
 ## 有效卡片
@@ -75,10 +75,27 @@ okf_version: "0.2"
 | `recurrence-03` | [窄精度副本精确全零时跳过对应矩阵乘](recurrence/recurrence-03-exact-zero-rounded-map.md) | `stable` | `MAC、PIPELINE` | 实际窄操作数全零，其他操作数及累加输入有限，原数值合同允许跳过矩阵乘且宽精度路径保留 | 核验完整判定、分片 flag 合并、跨任务可见性及分支写入；不得阈值剪枝或忽略特殊值语义 |
 | `sync-01` | [核间同步选型：全局屏障与核间事件的成本模型](sync/sync-01-barrier-vs-event-cost-model.md) | `stable` | `PIPELINE、SCALAR` | 循环体内每轮存在跨核生产/消费依赖，当前使用全局屏障，且屏障总成本或全局锁步等待在总耗时中占比高 | 仅限 Ascend 950PR 或 950DT；依赖 set_cross_core/wait_cross_core 与 CrossCoreSyncMode.INTRA_BLOCK，须核验事件 ID 与屏障占用 ID 不冲突 |
 
-## 卡片编号与状态
+<a id="draft-items"></a>
+## 草稿卡片
+
+下列 MC2 草稿保留原始机制和实验设计。逐卡完成[投稿和独立审核](CONTRIBUTING.md#card-format-and-admission)后再进入有效卡片表。
+
+| ID | 卡片 | 状态 |
+| --- | --- | --- |
+| `overlap-communication-and-compute` | [通算重叠](distributed/overlap-communication-and-compute.md) | `draft` |
+| `accumulate-partial-results-in-l0c` | [L0C 部分和累加](distributed/accumulate-partial-results-in-l0c.md) | `draft` |
+| `choose-matmul-sharding-axis` | [矩阵乘切分轴](distributed/choose-matmul-sharding-axis.md) | `draft` |
+| `balance-pipeline-tail-blocks` | [流水尾块配平](distributed/balance-pipeline-tail-blocks.md) | `draft` |
+| `partition-communication-work` | [通信工作分核](distributed/partition-communication-work.md) | `draft` |
+| `budget-window-capacity` | [窗口容量预算](distributed/budget-window-capacity.md) | `draft` |
+| `diagnose-performance-jitter` | [性能抖动诊断](distributed/diagnose-performance-jitter.md) | `draft` |
+
+通算机制和验证入口见 [MC2 知识导航](../../../pypto-pro-mc2-op/references/index.md)。
+
+## 卡片标识与状态
 
 - 按方法主题选择类别，优先沿用已有分类；新增类别使用简短英文名。
-- `item_id` 使用 `<类别>-<两位递增序号>`，文件名使用 `<item_id>-<短名>.md`，放入类别目录。编号从该类别已登记的最大编号递增，新类别从 `01` 开始；已登记 ID 不变且不复用。
+- 已有编号和路径保持稳定。新卡可使用同类别编号，或与文件名一致的小写连字符主题 ID。两种格式均按[收录约定](CONTRIBUTING.md#card-format-and-admission)登记。
 - 修改卡片时同步索引中的 ID、标题、状态、适用条件和 API 限制。
 - 索引按[格式约定](CONTRIBUTING.md#card-format-and-admission)分为 Active、Draft、Retired；退役卡保留 ID、历史链接和退役原因。
 - 调优时按[优化工作流](../workflows/optimization.md)记录卡片 ID、文件位置和实验结论；Draft、Retired 不作为候选。

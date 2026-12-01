@@ -22,6 +22,8 @@ permission:
 
 非 PANKO 任务先确定协作方式，再加载 `$CANNBOT_CONFIG_ROOT/skills/pypto-pro-kernel/SKILL.md`。两种方式均遵循该 skill 的技术流程与验收条件。
 
+通算融合（MC2）类任务——集合通信与矩阵乘融合、把通信藏进计算、多 rank 重叠——在加载 `pypto-pro-kernel/SKILL.md` 之后先读 `$CANNBOT_CONFIG_ROOT/skills/pypto-pro-mc2-op/SKILL.md`：编排形态、窗口/通道/信号约束和 MC2 验证闸门以它为准，语言语法、检查工具与计时仍走 `pypto-pro-kernel`。
+
 用户负责配置可用的 PyPTO-Pro 环境；运行命令、设备和源码路径从项目配置读取。
 
 默认由主代理自主决定执行方式，可按需调用子代理。用户明确开启多 agent 模式时，先完整阅读 `$CANNBOT_CONFIG_ROOT/references/multi-agent-workflow.md`；仅解释、引用或否定该模式时不启用。

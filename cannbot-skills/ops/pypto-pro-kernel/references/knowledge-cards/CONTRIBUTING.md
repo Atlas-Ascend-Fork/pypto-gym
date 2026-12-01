@@ -56,7 +56,7 @@ tags: ["pypto-pro", "performance", "knowledge-card"]
 | --- | --- |
 | `type`、`title`、`description`、`tags` | 卡片的 `type` 固定为 `PyPTO Performance Optimization Card`。标题点明一种可复用的优化机制，描述概括其作用，标签标注所属领域或类别。 |
 | `status` | `stable` 对应有效卡片（Active），`draft` 对应草稿（Draft），`deprecated` 对应已退役（Retired）。有效状态表示可以在满足条件的负载上考虑该机制。退役时保留编号并写明原因。 |
-| `item_id` | 更新已有卡时保留原编号和路径。新增机制前，先检查索引的全部状态，再在对应类别中分配下一个未使用的两位序号。路径格式为 `<category>/<item_id>-<short-name>.md`。 |
+| `item_id` | 已有卡保留 ID 与路径。新条目可沿用所在类别的编号模式 `<category>/<item_id>-<short-name>.md`，也可用小写连字符主题名 `<category>/<item_id>.md`。主题名以字母开头，至少两个词段，末段避免使用两位数字，以便与编号卡区分。索引和元数据须使用同一个 ID，各状态之间也不得复用。 |
 | `bound_hint`、`applicability`、`target_api_gate` | 分别写出瓶颈资源或依赖关系、可观察的适用条件，以及已经核实的设备和 API 限制。 |
 | `sources` | 可选。写明实际查阅的资料。需要把结论归到特定来源时，为来源分配标识，并在正文用相同的 Markdown 脚注标签引用。区分框架保证的行为和特定设备上的观测结果。 |
 | `knowledge_links` | 可选。每条关系都要写清与目标契约或文档重合的部分，以及该关系不能推出的结论。[关联规则](KERNEL_INTEGRATION.md) |

@@ -71,6 +71,7 @@ ORCHESTRATOR = filesystem_path(Path(__file__).resolve().parents[1])
 PLUGIN = "pypto-pro-op-orchestrator"
 SKILLS = (
     "pypto-pro-kernel",
+    "pypto-pro-mc2-op",
     "pypto-pro-op-perf-panko-manual",
 )
 

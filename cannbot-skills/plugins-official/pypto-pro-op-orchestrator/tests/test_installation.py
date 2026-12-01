@@ -202,7 +202,10 @@ class ActualResourceTest(unittest.TestCase):
             result = installer.install(project)
             config = project / ".opencode"
             self.assert_skill_bundle(config, expected_skill_files())
-            self.assertEqual(set(result["skills"]), {"pypto-pro-kernel", "pypto-pro-op-perf-panko-manual"})
+            self.assertEqual(
+                set(result["skills"]),
+                {"pypto-pro-kernel", "pypto-pro-mc2-op", "pypto-pro-op-perf-panko-manual"},
+            )
             for excluded in (
                 "pypto-pro-cann-delivery",
                 "pypto-pro-precision-debug",

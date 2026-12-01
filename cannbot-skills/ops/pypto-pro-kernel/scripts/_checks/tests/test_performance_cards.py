@@ -39,7 +39,8 @@ def relation(kind="uses_contract", target="contract:copy"):
     }
 
 
-def library(root, *, links=None, item_id="cube-01"):
+def library(root, *, links=None, item_id="cube-01", filename=None):
+    filename = filename or f"{item_id}-fixture.md"
     data = {
         "type": "PyPTO Performance Optimization Card",
         "title": "Fixture optimization",
@@ -57,7 +58,7 @@ def library(root, *, links=None, item_id="cube-01"):
             "relations": links,
         }
     path = write(
-        root / f"cube/{item_id}-fixture.md",
+        root / "cube" / filename,
         "---\n"
         + yaml.safe_dump(data, sort_keys=False)
         + "---\n\n# Fixture optimization\n\n## Mechanism\nOriginal mechanism text.\n",
@@ -65,7 +66,7 @@ def library(root, *, links=None, item_id="cube-01"):
     write(
         root / "index.md",
         "# Cards\n\n## Active items\n\n| item_id | Card | status |\n|---|---|---|\n|"
-        f" `{item_id}` | [Fixture](cube/{item_id}-fixture.md) | `stable` |\n\n## Draft"
+        f" `{item_id}` | [Fixture](cube/{filename}) | `stable` |\n\n## Draft"
         " items\n",
     )
     return path
@@ -115,6 +116,19 @@ def test_registry_only_and_legacy_cards_without_links(bundle):
     assert records[0]["evidence"]["performance"] == "not_established"
     assert records[0]["card"]["status"] == "stable"
     assert "knowledge_links" not in front
+
+
+def test_topic_card_uses_exact_filename_for_discovery(bundle):
+    _, root, _ = bundle
+    item_id = "balance-pipeline-tail-blocks"
+    library(root, item_id=item_id, filename=f"{item_id}.md")
+    records, coverage = collect(bundle)
+    assert coverage["complete"]
+    assert [record["card"]["item_id"] for record in records] == [item_id]
+
+    library(root, item_id=item_id, filename=f"{item_id}-copy.md")
+    records, coverage = collect(bundle)
+    assert not records and not coverage["complete"]
 
 
 def test_card_identity_original_read_and_pinned_source(bundle):

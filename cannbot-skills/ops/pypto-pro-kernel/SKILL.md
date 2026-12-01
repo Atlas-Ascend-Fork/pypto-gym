@@ -5,7 +5,7 @@ description: Write, verify, debug and optimize native pypto_pro kernels on Ascen
 
 # PyPTO Pro Kernel Workflow
 
-Use native `pypto_pro.language` to implement and verify the user's mathematical contract. Resolve links relative to this file; runnable [examples](examples/) are bundled inside this skill. The external framework source checkout and installed PyPTO package are separate roots.
+Use native `pypto_pro.language` to implement and verify the user's mathematical contract. Resolve links relative to this file; runnable [examples](examples) are bundled inside this skill. The external framework source checkout and installed PyPTO package are separate roots.
 
 ## Constraints and workspace policy
 
@@ -42,7 +42,9 @@ For supplied code, inspect its source and evidence first. Read selected section 
 
 Conditional routes: [requirements/SPEC](references/workflows/requirements.md) for unresolved semantics or a requested specification; [structural review](references/workflows/structural-review.md) for an unresolved structural cost; [coverage mode](references/workflows/optimization-coverage.md) when the user requests method coverage; [performance collection](references/tooling/performance-collection.md) and [field meanings](references/tooling/performance-fields.md) when timing cannot distinguish the active hypothesis; [delivery](references/workflows/delivery.md) when packaging is requested. These are not startup checklists.
 
-For performance cards, pass `--cards-root references/knowledge-cards` from the skill directory or select another library. The [card-source contract](references/tooling/optimization.md#optional-performance-card-source) owns coverage and applicability; a card does not establish current runtime support or performance.
+For performance cards, pass `--cards-root references/knowledge-cards` from the skill directory or select another library.
+
+For a fused compute-communication (MC2) kernel — AllGather, ReduceScatter, AllReduce or AlltoAll combined with matmul — read [pypto-pro-mc2-op](../pypto-pro-mc2-op/SKILL.md) before designing the orchestration: it owns the timeline derivation, the window/channel/signal constraints and the MC2-specific correctness gate. Return here for language syntax, checks and timing. The [card-source contract](references/tooling/optimization.md#optional-performance-card-source) owns coverage and applicability; a card does not establish current runtime support or performance.
 
 Open only the rows matching the current uncertainty. The [reference index](references/index.md) routes other patterns and APIs.
 
@@ -67,4 +69,4 @@ The [optimization tools](references/tooling/optimization.md) supply conditional 
 
 ## Reading and maintenance
 
-Reuse context already read. On resuming, retain the contract, selected pattern, current source identity, best verified baseline and next unresolved check. Detailed facts have one owner under `references/`; keep scripts in [scripts](scripts/), kernels in [examples](examples/). Follow the [admission rules](references/index.md#admission-rules); keep this entry short and do not accumulate per-attempt histories.
+Reuse context already read. On resuming, retain the contract, selected pattern, current source identity, best verified baseline and next unresolved check. Detailed facts have one owner under `references/`; keep scripts in [scripts](scripts), kernels in [examples](examples). Follow the [admission rules](references/index.md#admission-rules); keep this entry short and do not accumulate per-attempt histories.

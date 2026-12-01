@@ -21,7 +21,8 @@ SCHEMA = "pypto-knowledge-links/1"
 ROLE = "performance_card"
 SCOPE = "perf-cards"
 RELATIONS = {"same_mechanism", "overlaps_with", "uses_contract", "alternative_to"}
-_ID = re.compile(r"[a-z][a-z0-9-]*-\d{2}")
+_TOPIC_ID = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)+")
+_NUMBERED_ID = re.compile(r"[a-z][a-z0-9-]*-\d{2}")
 _ROW = re.compile(
     r"^\|\s*`([^`]+)`\s*\|\s*\[([^\]]+)\]\(([^)]+)\)\s*\|\s*`?stable`?\s*\|"
 )
@@ -229,7 +230,8 @@ def collect(root, *, references_root, entries):
             active += 1
             path = index
             try:
-                if not _ID.fullmatch(item_id):
+                numbered = _NUMBERED_ID.fullmatch(item_id) is not None
+                if not numbered and not _TOPIC_ID.fullmatch(item_id):
                     raise ValueError("Invalid Active item_id: " + item_id)
                 if item_id in seen_ids:
                     ambiguous_ids.add(item_id)
@@ -251,11 +253,10 @@ def collect(root, *, references_root, entries):
                     )
                 relative = PurePosixPath(relative).as_posix()
                 path = (root / relative).resolve()
-                if (
-                    path.suffix != ".md"
-                    or not path.name.startswith(item_id + "-")
-                    or path in seen_paths
-                ):
+                matches_id = (
+                    path.stem.startswith(item_id + "-") if numbered else path.stem == item_id
+                )
+                if path.suffix != ".md" or not matches_id or path in seen_paths:
                     raise ValueError("Card path, item_id or duplicate file is invalid")
                 seen_paths.add(path)
                 text, reference = read(path, root)
