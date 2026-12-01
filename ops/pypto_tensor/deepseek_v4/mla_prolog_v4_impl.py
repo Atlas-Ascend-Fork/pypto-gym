@@ -92,18 +92,6 @@ VEC_TILE_32 = 32
 
 @dataclass
 class MlaPrologV4Output:
-    x: torch.tensor  # BF16, (t, h)
-    wq_a: torch.tensor  # BF16, (h, q_lora_rank)
-    wq_b: torch.tensor # BF16, (q_lora_rank, n_q*head_dim)
-    wkv: torch.tensor # BF16, (h, head_dim)
-    rmsnorm_gamma_cq: torch.tensor # BF16, (q_lora_rank, )
-    rmsnorm_gamma_ckv: torch.tensor  # BF16, (head_dim, )
-    cos: torch.tensor # BF16, (t, rope_dim)
-    sin: torch.tensor # BF16, (t, rope_dim)
-
-
-@dataclass
-class MlaPrologV4Output:
     q: torch.tensor  # BF16, (t, n_q, head_dim)
     kv: torch.tensor  # BF16, (t, head_dim)
     qr: torch.tensor  # BF16, (t, q_lora_rank)
