@@ -44,20 +44,22 @@ section_cube   （AIC）
 kernel 本体只保留形状推导、tile 声明和**跨核同步**；计算段各自成函数（DSL 在解析期内联，
 生成同一份 IR）：
 
-- `_cube_front_proj`：qkv/proj2 的派发器；7 个分支函数见 2.1（`_cube_qkv_fused4p`、
-  `_cube_qkv_n512`、`_cube_qkv_n128`、`_cube_qkv_n384`、`_cube_qkv_n256`、
-  `_cube_proj2_1tile`、`_cube_proj2_2tile`）。
+- `_cube_front_qkv` / `_cube_front_proj2`：qkv 与 proj2 的派发器；7 个分支函数见 2.1
+  （`_cube_qkv_fused4p`、`_cube_qkv_n512`、`_cube_qkv_n128`、`_cube_qkv_n384`、
+  `_cube_qkv_n256`、`_cube_proj2_1tile`、`_cube_proj2_2tile`）。
 - `_cube_decay_proj`：`raw_decay = proj2[:, :128] @ Wb`。
 - `_vector_conv_qknorm`：因果 Conv1D+SiLU + Q/K RMSNorm。
 - `_vector_kda_recur`：一组 head 的激活 + KDA 递归 + RMSNorm/gate，调用两次。
-- `_cube_out_proj`：输出投影；`accum` 参数区分两段 K（第一段普通 store、第二段 AtomicAdd）。
+- `_cube_out_proj`：输出投影；单波路径用 `accum` 区分两段 K（第一段普通 store、第二段
+  AtomicAdd），分波路径整 K 一次写出。
 
 Host 侧由 `_validate_arguments`（参数校验与 `MTile`/`Mpad` 推导）、
 `mega_recurrent_kda_pad_input`（A 操作数 padding）、`_pack_conv_weight`（Conv 权重重排）
 分工。`set/wait_cross_core` 与段间屏障（AIV 用 `bar_mte3/sync_all`，Cube 用 `bar_fix/sync_all`）
 都写在 kernel 本体，只有
-`set_cross_core(FIX, 0)` 保留在 `_cube_front_proj` 的 qkv 之后——它是 AIV Conv+QK 阶段的提前放行点，
-挪到 proj2 之后会让整个 Vector 段推迟约一个 proj2 的时长。
+`set_cross_core(FIX, 0/1)` 保留在 qkv 之后（`_cube_front_qkv`，4P 融合路径为
+`_cube_qkv_fused4p`）——它是 AIV Conv+QK 阶段的提前放行点，挪到 proj2 之后会让整个 Vector 段
+推迟一个 proj2 的时长。
 
 代价是**递归在 Vector 上逐 token 串行**：`S ← S ⊙ gexp`、`S ← S + (β⊙r)⊗k` 两步依赖上一个
 token 的状态，而每个 token 都要把 `128×128` 的状态写回 `recurrent_state`。这部分是硬契约，
@@ -123,8 +125,9 @@ VF 外（该 SDK 的收窄 `vf.astype` 需要未声明的 `CastLayout`）。
 - 支持的 AIC 配额固定为 **8 / 16 / 24 / 28 / 32**，默认取设备上可用的最大配额
   （`pypto_pro.runtime.platform.get_platform_info().core_num`：Ascend 950 有多种型号，28 核 SKU 默认 28，32 核及以上设备默认 32），可用 `MEGA_KDA_CUBE_CORES` 在集合内覆盖；
   其它值在 host 侧报 `ValueError`。AIV 恒为其 2 倍。
-- 投影任务在 `m_tiles × N-tile` 的二维网格上按 **n-major** 映射：`i = t % m_tiles`、
-  `j = t // m_tiles`。同一权重面板连续喂给所有 m-tile，使 `3P×H` 的 qkv 权重（N=24 时约
+- 投影任务在 `m_count × N-tile` 的二维网格上按 **n-major** 映射：`i = t % m_count`、
+  `j = t // m_count`（`m_count` 是本次投影覆盖的 M tile 数：不分波时等于 `m_tiles`，
+  分波时是该波的行区间长度）。同一权重面板连续喂给所有 m-tile，使 `3P×H` 的 qkv 权重（N=24 时约
   132 MB / 126 MiB）能在 128 MB L2 内跨 m-tile 复用；m-major 时每个 m-tile 都要重读一遍。
 - 前端投影的分支很多，但只由 5 个运行时量决定：`m_tiles`、`nc_c`（AIC 核数）、
   `nt_q = 3N`（qkv 的 N-tile 数）、`nt_p = 2+N`（proj2 的 N-tile 数）、
@@ -144,7 +147,7 @@ VF 外（该 SDK 的收窄 `vf.astype` 需要未声明的 `CastLayout`）。
 
 上表每个分支对应一个函数：`_cube_qkv_fused4p` / `_cube_qkv_n512` / `_cube_qkv_n128` /
 `_cube_qkv_n384` / `_cube_qkv_n256` / `_cube_proj2_1tile` / `_cube_proj2_2tile`；
-`_cube_front_proj` 只负责算判定量、派发和事件 0 前后的同步。
+两个前端派发器只负责算判定量、派发以及 qkv / decay 之后的同步与事件。
 
 `n384` 的两条依据与一条例外：
 
@@ -269,8 +272,8 @@ pass2 已死，地址相接但不冲突）。L1 ≈512 KiB 用来常驻 A 面板
 | 融合乘加 | `vf.mul` + `vf.add`（`vf.mul_dst_add` / `vf.mul_add_dst` 未启用） | `S ← S·g + delta·k` 与 `o` 的累加当前是三条指令；换成 `vmadd`/`vmula` 属指令级精简，不改变算法 |
 | 行内归约 | `vf.reduce_sum` | 把 64 lane 的累加器压成标量 |
 | 激活与门控 | `vf.exp` / `vf.add` / `vf.mul` / `vf.astype`（升宽） | SiLU、sigmoid、decay 的逐元素计算；FP32→BF16 收窄打包在 VF 外用 `pl.cast`（见 §1） |
-| 跨核事件 | `set_cross_core` / `wait_cross_core` | 按 event_id 的计数信号量，段间 1:1 配平 |
-| 输出累加 | `pl.AtomicType.AtomicAdd` | cube2 下半 K 与上半 K 并发写同一 `out_pad` |
+| 跨核事件 | `set_cross_core` / `wait_cross_core` | 按 event_id 的计数信号量；`W ≤ 2` 用 8 个 id（qkv 就绪、decay 就绪、两组 gated 完成各 2 个），一次调用内不重用 |
+| 输出累加 | `pl.AtomicType.AtomicAdd` | 仅单波路径：cube2 下半 K 与上半 K 并发写同一 `out_pad`；分波路径整 K 一次写出 |
 | 编译期形状 | `@pl.jit(tiling_key=_MegaTilingKey)` | `MTile` 三档，小 batch 不再按 128 行空算 |
 | 启动参数 | `pypto.options(pass_options={"enable_slice": False})` | 关闭 slice 变换，保持手写的段结构 |
 | 核数 | 支持 8 / 16 / 24 / 28 / 32；默认设备可用最大值；`MEGA_KDA_CUBE_CORES` 在集合内覆盖（其它值报错） | 核数不进公开签名 |
@@ -299,12 +302,36 @@ Conv+QK 段的收尾要注意一条框架约束：3 块 conv 面板和归一化�
 显式 `bar_all()`（每 item 一次）。去掉这个屏障会在"前一次调用改变了 UB 残留"的序列里读到
 NaN（如 `tp4_short_b4 → tp4_main_b32` 序列）。
 
-### 5.3 递归阶段 ‖ cube2
+### 5.3 分波重叠（cube 前段 ‖ 递归 ‖ cube2）
 
-递归阶段按 head 对半拆两组，每组算完发一个事件。cube2 拆成两段 K：等事件 2 后用普通 store 写
-上半 K，等事件 3 后用 `AtomicAdd` 把下半 K 累加进 `out_pad`（本次调用新分配的输出缓冲，写完直接返回）。这样递归组 1 与 cube2 上半 K
-并发，输出投影的尾段被递归段的重叠吸收。两组之间是同一个递归体的两次调用，只换 work-item
-映射，不复制代码。
+**事件表**（16 个 id，`W ≤ 2` 只用 8 个，且一次调用内不重用）：
+
+| 事件 | 方向 | 含义 |
+| :--- | :--- | :--- |
+| FIX 0 / 1 | AIC → AIV | 第 w 波 qkv 就绪（按 `w % 2` 取 id） |
+| FIX 2 / 3 | AIC → AIV | 第 w 波 raw_decay 就绪 |
+| MTE3 4 / 5 | AIV → AIC | 第 w 波 head 组 0 的 gated 行写完 |
+| MTE3 6 / 7 | AIV → AIC | 第 w 波 head 组 1 的 gated 行写完 |
+
+**波次划分**：M 网格切为 `waves` 段，第 w 波的行区间是
+`[m_tiles·w // waves, m_tiles·(w+1) // waves)`，区间长度记为 `m_count`。AIC 第 w 波依次算
+qkv → proj2 → raw_decay，并置 FIX `w % 2` / `2 + w % 2`；若 `w > 0`，再等上一波的
+MTE3 `4 + (w-1) % 2` 与 `6 + (w-1) % 2`，用**整 K 一次写出**上一波行的输出投影
+（`k_tiles = k_gated`、无 `AtomicAdd`，输出确定）。AIV 第 w 波等 FIX `w % 2` 做 Conv+QK、
+等 FIX `2 + w % 2` 做两组递归，每组结束各置 MTE3 `4 + w % 2` / `6 + w % 2`。最后一波的
+输出投影在循环之后单独 drain。
+
+**单波回退**：`waves == 1` 时保持原结构——cube2 拆两段 K，等 MTE3 4 用普通 store 写上半 K，
+等 MTE3 6 用 `AtomicAdd` 把下半 K 累加进 `out_pad`（本次调用新分配），让递归组 1 与 cube2
+上半 K 并发。两组之间是同一个递归体的两次调用，只换 work-item 映射，不复制代码。
+
+**触发条件**：`m_tiles ≥ 4` 且每波任务数不小于 AIC 配额（`m_count · ceil(3N/2)`，按 N256
+路径估算）；32 AIC 全配额下还要求 `m_tiles ≥ 8`——该配额下 Cube 前段已足够快，浅网格每波
+重读一遍 `[H, 3P]` 的 qkv 权重的代价超过重叠收益。低配额下 Cube 更慢、重叠窗口更长，同一
+网格仍然受益，因此不再按配额分档。
+
+**为什么 `W = 2`**：每增加一波就多一轮 qkv 权重重读，`W = 4` 的额外权重流量超过重叠收益，
+故封顶 2；8 个事件 id 也正好按 2 波一轮配平、一次调用内不重用。
 
 ### 5.4 递归段的写回与预取
 
@@ -313,7 +340,12 @@ NaN（如 `tp4_short_b4 → tp4_main_b32` 序列）。
 - **状态延迟一拍写回**：`_kda_update_vf` 把当前 token 的 `S` 写进 `c_snap[t % 2]`；GM 写则
   在**当前 token 计算时发上一个 token（t−1）的快照**（`c_snap[prev_buf]`）。这样 MTE3 读的是
   两拍前写好、当前 token 不写的槽，与当前 token 的向量计算无 `V→MTE3` 当拍依赖，可与计算并发，
-  直到两拍后该槽被 t+1 复用前才需完成。这是本算子相对「单 `snap` 当拍写回」避免写回串行的结构来源；写回代价仍受 UB→GM 字节带宽与「仅 2 槽、余量有限」的结构约束。
+  直到两拍后该槽被 t+1 复用前才需完成。这是本算子相对「单 `snap` 当拍写回」避免写回串行的结构来源。
+  这段写回是纯流式流量，瓶颈在设备 HBM 写带宽而非 UB 字节带宽：减少一份 `snap` 写回、
+  改用融合乘加这类指令级精简都不改变带宽需求，而增加第 3 槽也放不下（3×64 KiB 状态 +
+  conv scratch 已接近 256 KiB UB）。L2 侧原先不可调，现已用 `pl.store(..., l2_cache_ctl=4)`
+  让写回绕过 L2、保留已有行的 Clean 状态（需要支持该参数的 PyPTO 构建，见 `README.md` 约束）；
+  cannbot-dsl 参考实现同样在 `mb >= 4` 时取 `4`。
 - **槽位索引预取**：token `t` 的 VF 执行期间取 `t+1` 的 `ssm_state_indices`，消除每 token
   一次串行全局内存标量读。
 
@@ -323,8 +355,8 @@ NaN（如 `tp4_short_b4 → tp4_main_b32` 序列）。
 有两处**跨 block** 消费：递归阶段读其它线程写的 `qg/kg/vg`，cube2 读其它 block 写的 `gated`。
 这两处在 set 前各加 `bar_mte3() + sync_all(AIV_ONLY)`（跨核可见写都走 MTE3；`bar_all` 是超集）。Cube 段用 `bar_fix() + sync_all(AIC_ONLY)`：Acc→GM 的 store
 走 fixpipe，排空 FIX 管道即可；它每阶段只执行一次，语义比 `bar_all` 更精确。两条
-前端路径各自在最后一次 store 之后只做一次最终屏障：4P 融合路径在 `_cube_front_proj` 末尾、普通
-路径在 proj2 之后，kernel 不再重复。否则 32
+前端路径各自在最后一次 store 之后只做一次最终屏障：4P 融合路径在 `_cube_qkv_fused4p`（已包含
+proj2）之后、普通路径在 `_cube_front_proj2` 之后，kernel 不再重复。否则 32
 AIC 上 `(32,24)` 会从 `torch.empty` 工作区读到 NaN 位；24 / 28 AIC 只是未命中该时序窗口。
 `INTER_BLOCK` 走 FFTS 全局屏障语义（与 `sync_all` 同机制），不是点对点的核间生产者/消费者信号，故跨 block 交接只能用全屏障。
 

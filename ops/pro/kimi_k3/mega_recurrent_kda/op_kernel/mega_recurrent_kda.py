@@ -16,27 +16,28 @@ projections, causal Conv1D+SiLU, Q/K RMS normalisation, KDA delta-rule
 recurrence, RMSNorm + output gate and the output projection.
 
     with section_cube():                     # AIC
-        qkv      = hidden @ Wqkv^T                (fp32)
-        proj2    = hidden @ [Wa;Wbeta;Wgate]^T       (bf16)
-        sync_all(AIC_ONLY)                    # raw_decay consumes proj2
-        raw_decay= proj2[:, :128] @ Wb^T          (bf16)
-    sync_all(MIX)
-    with section_vector():                   # AIV (total = batch*num_heads)
+        qkv      = hidden @ Wqkv^T           (bf16)
+        proj2    = hidden @ [Wa;Wbeta;Wgate]^T (bf16)
+        sync_all(AIC_ONLY)                   # raw_decay consumes proj2
+        raw_decay= proj2[:, :128] @ Wb^T     (bf16)
+    with section_vector():                   # AIV
         activation, Conv1D+SiLU + Q/K RMS norm, delta-rule recurrence,
         RMSNorm + output gate                -> gated (bf16), recurrent_state
-    sync_all(MIX)
     with section_cube():                     # AIC
-        out      = gated @ Wo^T                   (bf16)
+        out      = gated @ Wo^T              (bf16)
 
-The three cube phases and the vector phase share one launch, mirroring the
+When the padded M grid has enough tiles (``waves > 1``), the cube front end and
+the recurrence are split into M-waves: wave w's recurrence overlaps wave w+1's
+projections and each wave's output projection is written once over the full K
+(see ``DESIGN.md`` §5.3).  All phases share one launch, mirroring the
 reference's single mixed AIC/AIV kernel: the vector work is grid-strided over
-``total = batch*num_heads`` work items by ``get_block_num()*get_subblock_num()``
-and ``gexp`` / ``beta_act`` / ``gate_act`` / ``qhat`` / ``khat`` / ``vconv`` stay
-in UB instead of round-tripping through GM.
+(batch, head) items and ``gexp`` / ``beta_act`` / ``gate_act`` / ``qhat`` /
+``khat`` / ``vconv`` stay in UB instead of round-tripping through GM.
 
-Caller weights are ND bf16 and are pre-packed to FRACTAL_NZ internally.
-``rows = B*S`` is padded to a multiple of 128
-(Mpad) so every GEMM tile is full; padded rows are sliced off on return.
+Caller weights are BF16 FRACTAL_NZ ``[K, N]`` tensors and are handed to the
+Cube as-is (no host-side reformat).  ``rows = B*S`` is padded to a multiple of
+``MTile`` (Mpad) so every GEMM tile is full; padded rows are sliced off on
+return.
 """
 
 import os
@@ -342,12 +343,12 @@ def _cube_qkv_fused4p(
 def _cube_qkv_n512(
     c_acc0, c_acc1, c_acc2, c_acc3, cid_c, hidden_pad,
     k5_a_l0, k5_a_l1, k5_b0_l0, k5_b0_l1, k5_b1_l0, k5_b1_l1,
-    k5_b2_l0, k5_b2_l1, k5_b3_l0, k5_b3_l1, k_hidden, m_tiles,
+    k5_b2_l0, k5_b2_l1, k5_b3_l0, k5_b3_l1, k_hidden, m_base, m_count,
     n4_q, nc_c, qkv, wqkv_t):
     """Cube qkv: N512 (R=4) panels for a single M tile."""
-    for t in pl.range(cid_c, m_tiles * n4_q, nc_c):
-        i = t % m_tiles
-        j0 = (t // m_tiles) * 4
+    for t in pl.range(cid_c, m_count * n4_q, nc_c):
+        i = m_base + t % m_count
+        j0 = (t // m_count) * 4
         ac0 = c_acc0.current()
         ac1 = c_acc1.current()
         ac2 = c_acc2.current()
@@ -392,13 +393,13 @@ def _cube_qkv_n512(
 
 def _cube_qkv_n128(
     c_a_l0, c_a_l1, c_acc0, c_b0_l0, c_b0_l1, cid_c,
-    hidden_pad, k_hidden, m_tiles, nc_c, nt_q, qkv,
+    hidden_pad, k_hidden, m_base, m_count, nc_c, nt_q, qkv,
     wqkv_t):
     """Cube qkv: N128 (R=1) panels when N256 leaves cores idle."""
     n1_q = nt_q
-    for t in pl.range(cid_c, m_tiles * n1_q, nc_c):
-        i = t % m_tiles
-        j0 = t // m_tiles
+    for t in pl.range(cid_c, m_count * n1_q, nc_c):
+        i = m_base + t % m_count
+        j0 = t // m_count
         ac0 = c_acc0.current()
         for k in pl.range(0, k_hidden, 1):
             ca = c_a_l1.next()
@@ -419,11 +420,11 @@ def _cube_qkv_n128(
 def _cube_qkv_n384(
     c_acc0, c_acc1, c_acc2, cid_c, hidden_pad, k_a64_l0,
     k_a64_l1, k_b0_l0, k_b0_l1, k_b1_l0, k_b1_l1, k_b2_l0,
-    k_b2_l1, k_hidden, m_tiles, n3_q, nc_c, qkv,
+    k_b2_l1, k_hidden, m_base, m_count, n3_q, nc_c, qkv,
     wqkv_t):
-    for t in pl.range(cid_c, m_tiles * n3_q, nc_c):
-        i = t % m_tiles
-        j0 = (t // m_tiles) * 3
+    for t in pl.range(cid_c, m_count * n3_q, nc_c):
+        i = m_base + t % m_count
+        j0 = (t // m_count) * 3
         ac0 = c_acc0.current()
         ac1 = c_acc1.current()
         ac2 = c_acc2.current()
@@ -460,12 +461,12 @@ def _cube_qkv_n384(
 
 def _cube_qkv_n256(
     c_a_l0, c_a_l1, c_acc0, c_acc1, c_b0_l0, c_b0_l1,
-    c_b1_l0, c_b1_l1, cid_c, hidden_pad, k_hidden, m_tiles,
+    c_b1_l0, c_b1_l1, cid_c, hidden_pad, k_hidden, m_base, m_count,
     nc_c, nt_q, qkv, wqkv_t):
     n2_q = (nt_q + 1) // 2
-    for t in pl.range(cid_c, m_tiles * n2_q, nc_c):
-        i = t % m_tiles
-        j0 = (t // m_tiles) * 2
+    for t in pl.range(cid_c, m_count * n2_q, nc_c):
+        i = m_base + t % m_count
+        j0 = (t // m_count) * 2
         ac0 = c_acc0.current()
         ac1 = c_acc1.current()
         for k in pl.range(0, k_hidden, 1):
@@ -508,12 +509,12 @@ def _cube_proj2_1tile(
 
 def _cube_proj2_2tile(
     c_a_l0, c_a_l1, c_acc0, c_acc1, c_b0_l0, c_b0_l1,
-    c_b1_l0, c_b1_l1, cid_c, hidden_pad, k_hidden, m_tiles,
+    c_b1_l0, c_b1_l1, cid_c, hidden_pad, k_hidden, m_base, m_count,
     n2_p, nc_c, proj2, wa_t, wbeta_t, wgate_t):
     """Cube proj2: two N-tiles per job."""
-    for t in pl.range(cid_c, m_tiles * n2_p, nc_c):
-        i = t % m_tiles
-        j0 = (t // m_tiles) * 2
+    for t in pl.range(cid_c, m_count * n2_p, nc_c):
+        i = m_base + t % m_count
+        j0 = (t // m_count) * 2
         ac0 = c_acc0.current()
         ac1 = c_acc1.current()
         for k in pl.range(0, k_hidden, 1):
@@ -531,21 +532,19 @@ def _cube_proj2_2tile(
         pl.store(proj2, ac1, [i * MTile, (j0 + 1) * _TILE])
 
 
-def _cube_front_proj(
+def _cube_front_qkv(
     c_a_l0, c_a_l1, c_acc0, c_acc1, c_acc2, c_acc3,
     c_b0_l0, c_b0_l1, c_b1_l0, c_b1_l1, hidden_pad, k5_a_l0,
     k5_a_l1, k5_b0_l0, k5_b0_l1, k5_b1_l0, k5_b1_l1, k5_b2_l0,
     k5_b2_l1, k5_b3_l0, k5_b3_l1, k_a64_l0, k_a64_l1, k_b0_l0,
     k_b0_l1, k_b1_l0, k_b1_l1, k_b2_l0, k_b2_l1, k_hidden,
-    m_tiles, nt_p, nt_q, proj2, qkv, wa_t,
-    wbeta_t, wgate_t, wqkv_t):
-    """Cube front projections: qkv and proj2 (Wa/Wbeta/Wgate).
+    m_tiles, m_base, m_count, nt_q, qkv, wqkv_t):
+    """Cube qkv for one M-wave ``[m_base, m_base + m_count)``.
 
-    The branch tree below is driven by five runtime values only: ``m_tiles``,
-    ``nc_c``, ``nt_q = 3N``, ``nt_p = 2+N`` and ``nt_all = nt_q + nt_p``.
-    Priority: 4P fusion -> (qkv) N512 / N128 / N384 / N256 -> (proj2) 1 or 2
-    N-tiles per job.  The conditions, capacity limits (R <= 4, KS = 64) and the
-    measured exceptions are documented in ``DESIGN.md`` §2.1.
+    The branch tree is driven by the *global* ``m_tiles`` (never by the wave's
+    ``m_count``), so splitting the M grid into waves never changes which qkv
+    variant runs.  Only the task range and the row offset follow the wave.
+    Priority: N512 / N128 / N384 / N256, see ``DESIGN.md`` §2.1.
     """
     nc_c = pl.get_block_num()
     cid_c = pl.get_block_idx()
@@ -557,78 +556,68 @@ def _cube_front_proj(
         if nt_q >= _N384_WIDE_CUT_NT and m_tiles >= _N384_MIN_MTILES:
             n384 = False
     n4_q = nt_q // 4
-    nt_all = nt_q + nt_p
 
-    if (m_tiles == 1 and nc_c >= _N384_WIDE_CUT_CORES
-            and nt_all <= nc_c):
-        # 4P fusion: qkv and proj2 share one A panel and one task pool.
-        _cube_qkv_fused4p(
-            c_a_l0, c_a_l1, c_acc0, c_b0_l0, c_b0_l1, cid_c,
-            hidden_pad, k_hidden, nc_c, nt_all, nt_q, proj2,
-            qkv, wa_t, wbeta_t, wgate_t, wqkv_t
+    if (nc_c >= _N384_WIDE_CUT_CORES and m_tiles == 1
+            and nt_q % 4 == 0 and n4_q * 2 >= nc_c):
+        # N512 (A reuse R=4): 4 B panels fill L0B, 4 accumulators fill L0C.
+        _cube_qkv_n512(
+            c_acc0, c_acc1, c_acc2, c_acc3, cid_c, hidden_pad,
+            k5_a_l0, k5_a_l1, k5_b0_l0, k5_b0_l1, k5_b1_l0, k5_b1_l1,
+            k5_b2_l0, k5_b2_l1, k5_b3_l0, k5_b3_l1, k_hidden, m_base,
+            m_count, n4_q, nc_c, qkv, wqkv_t
         )
-        pl.system.bar_fix()
-        pl.system.sync_all(core_type=pl.SyncCoreType.AIC_ONLY)
-        pl.system.set_cross_core(pipe=pl.PipeType.FIX, event_id=0)
+    elif (nc_c >= _N384_WIDE_CUT_CORES and m_tiles == 1
+            and ((nt_q + 1) // 2) * 2 < nc_c and nt_q * 2 >= nc_c):
+        # N128 (R=1): N256 leaves cores idle, so one tile per job.
+        _cube_qkv_n128(
+            c_a_l0, c_a_l1, c_acc0, c_b0_l0, c_b0_l1, cid_c,
+            hidden_pad, k_hidden, m_base, m_count, nc_c, nt_q, qkv,
+            wqkv_t
+        )
+    elif n384:
+        # N384 (A reuse R=3), KS=64 keeps 3 B panels resident in L0B.
+        _cube_qkv_n384(
+            c_acc0, c_acc1, c_acc2, cid_c, hidden_pad, k_a64_l0,
+            k_a64_l1, k_b0_l0, k_b0_l1, k_b1_l0, k_b1_l1, k_b2_l0,
+            k_b2_l1, k_hidden, m_base, m_count, n3_q, nc_c, qkv,
+            wqkv_t
+        )
     else:
-        if (nc_c >= _N384_WIDE_CUT_CORES and m_tiles == 1
-                and nt_q % 4 == 0 and n4_q * 2 >= nc_c):
-            # N512 (A reuse R=4): 4 B panels fill L0B, 4 accumulators fill L0C.
-            _cube_qkv_n512(
-                c_acc0, c_acc1, c_acc2, c_acc3, cid_c, hidden_pad,
-                k5_a_l0, k5_a_l1, k5_b0_l0, k5_b0_l1, k5_b1_l0, k5_b1_l1,
-                k5_b2_l0, k5_b2_l1, k5_b3_l0, k5_b3_l1, k_hidden, m_tiles,
-                n4_q, nc_c, qkv, wqkv_t
-            )
-        elif (nc_c >= _N384_WIDE_CUT_CORES and m_tiles == 1
-                and ((nt_q + 1) // 2) * 2 < nc_c and nt_q * 2 >= nc_c):
-            # N128 (R=1): N256 leaves cores idle, so one tile per job.
-            _cube_qkv_n128(
-                c_a_l0, c_a_l1, c_acc0, c_b0_l0, c_b0_l1, cid_c,
-                hidden_pad, k_hidden, m_tiles, nc_c, nt_q, qkv,
-                wqkv_t
-            )
-        elif n384:
-            # N384 (A reuse R=3), KS=64 keeps 3 B panels resident in L0B.
-            _cube_qkv_n384(
-                c_acc0, c_acc1, c_acc2, cid_c, hidden_pad, k_a64_l0,
-                k_a64_l1, k_b0_l0, k_b0_l1, k_b1_l0, k_b1_l1, k_b2_l0,
-                k_b2_l1, k_hidden, m_tiles, n3_q, nc_c, qkv,
-                wqkv_t
-            )
-        else:
-            _cube_qkv_n256(
-                c_a_l0, c_a_l1, c_acc0, c_acc1, c_b0_l0, c_b0_l1,
-                c_b1_l0, c_b1_l1, cid_c, hidden_pad, k_hidden, m_tiles,
-                nc_c, nt_q, qkv, wqkv_t
-            )
-        pl.system.bar_fix()
-        pl.system.sync_all(core_type=pl.SyncCoreType.AIC_ONLY)
-        pl.system.set_cross_core(pipe=pl.PipeType.FIX, event_id=0)
-        n2_p = (nt_p + 1) // 2
-        if (m_tiles == 1 and nc_c >= _N384_WIDE_CUT_CORES
-                and n2_p * 4 <= nc_c):
-            # Very few 2-tile jobs: one N-tile per job doubles the task count.
-            _cube_proj2_1tile(
-                c_a_l0, c_a_l1, c_acc0, c_b0_l0, c_b0_l1, cid_c,
-                hidden_pad, k_hidden, nc_c, nt_p, proj2, wa_t,
-                wbeta_t, wgate_t
-            )
-        else:
-            # Two N-tiles per job, aligned with the qkv N256 path.
-            _cube_proj2_2tile(
-                c_a_l0, c_a_l1, c_acc0, c_acc1, c_b0_l0, c_b0_l1,
-                c_b1_l0, c_b1_l1, cid_c, hidden_pad, k_hidden, m_tiles,
-                n2_p, nc_c, proj2, wa_t, wbeta_t, wgate_t
-            )
-        # Final barrier for path B: proj2 must be visible to raw_decay on all AIC cores.
-        pl.system.bar_fix()
-        pl.system.sync_all(core_type=pl.SyncCoreType.AIC_ONLY)
+        _cube_qkv_n256(
+            c_a_l0, c_a_l1, c_acc0, c_acc1, c_b0_l0, c_b0_l1,
+            c_b1_l0, c_b1_l1, cid_c, hidden_pad, k_hidden, m_base,
+            m_count, nc_c, nt_q, qkv, wqkv_t
+        )
+
+
+def _cube_front_proj2(
+    c_a_l0, c_a_l1, c_acc0, c_acc1, c_b0_l0, c_b0_l1,
+    c_b1_l0, c_b1_l1, hidden_pad, k_hidden, m_tiles, m_base,
+    m_count, nt_p, proj2, wa_t, wbeta_t, wgate_t):
+    """Cube proj2 (Wa/Wbeta/Wgate) for one M-wave."""
+    nc_c = pl.get_block_num()
+    cid_c = pl.get_block_idx()
+    n2_p = (nt_p + 1) // 2
+    if (m_tiles == 1 and nc_c >= _N384_WIDE_CUT_CORES
+            and n2_p * 4 <= nc_c):
+        # Very few 2-tile jobs: one N-tile per job doubles the task count.
+        _cube_proj2_1tile(
+            c_a_l0, c_a_l1, c_acc0, c_b0_l0, c_b0_l1, cid_c,
+            hidden_pad, k_hidden, nc_c, nt_p, proj2, wa_t,
+            wbeta_t, wgate_t
+        )
+    else:
+        # Two N-tiles per job, aligned with the qkv N256 path.
+        _cube_proj2_2tile(
+            c_a_l0, c_a_l1, c_acc0, c_acc1, c_b0_l0, c_b0_l1,
+            c_b1_l0, c_b1_l1, cid_c, hidden_pad, k_hidden, m_base,
+            m_count, n2_p, nc_c, proj2, wa_t, wbeta_t, wgate_t
+        )
 
 
 def _cube_decay_proj(
     c_a_l0, c_a_l1, c_acc0, c_acc1, c_b0_l0, c_b0_l1,
-    c_b1_l0, c_b1_l1, m_tiles, nt_d, proj2, raw_decay,
+    c_b1_l0, c_b1_l1, m_tiles, m_base, m_count, nt_d, proj2, raw_decay,
     wb_t):
     nc_c = pl.get_block_num()
     cid_c = pl.get_block_idx()
@@ -652,9 +641,9 @@ def _cube_decay_proj(
                     pl.matmul_acc(ac0, ac0, al, r0)
             pl.store(raw_decay, ac0, [0, t * _TILE])
     else:
-        for t in pl.range(cid_c, m_tiles * n2_d, nc_c):
-            i = t % m_tiles
-            j0 = (t // m_tiles) * 2
+        for t in pl.range(cid_c, m_count * n2_d, nc_c):
+            i = m_base + t % m_count
+            j0 = (t // m_count) * 2
             ac0 = c_acc0.current()
             ac1 = c_acc1.current()
             for k in pl.range(0, 1, 1):
@@ -675,7 +664,7 @@ def _cube_decay_proj(
 def _vector_conv_qknorm(
     P, b_hb1, b_hb2, b_oq, b_ok, b_ov, b_raw8b, b_red,
     b_wbf, b_win, conv_num_accepted, conv_state, conv_state_indices,
-    conv_w, kg, n_heads, qg, qkv, scale, total, vg):
+    conv_w, kg, n_heads, qg, qkv, scale, b_base, b_count, vg):
     """Vector: causal Conv1D + SiLU and Q/K RMS norm (one (batch, head) item).
 
     The three conv panels are kept in UB and normalised in place, so there is no
@@ -685,8 +674,8 @@ def _vector_conv_qknorm(
     """
     nc = pl.get_block_num() * pl.get_subblock_num()
     cid = pl.get_block_idx()
-    for work in pl.range(cid, total, nc):
-        b = work // n_heads
+    for work in pl.range(cid, b_count * n_heads, nc):
+        b = b_base + work // n_heads
         h = work % n_heads
         # ================= B: Conv1D+SiLU + Q/K RMS norm =================
         oq = b_oq.current()
@@ -733,7 +722,7 @@ def _vector_conv_qknorm(
 
 
 def _vector_kda_recur(
-    a_log, a_bg, a_gb, a_dtb, a_rdb, batch, beta, c_delta, c_gam, c_ksum,
+    a_log, a_bg, a_gb, a_dtb, a_rdb, b_base, b_count, beta, c_delta, c_gam, c_ksum,
     c_o8, c_ob, c_rr, c_snap,
     c_st, dt_bias, gate, gated,
     gexp, h_offset, kg, khat, lower_bound, n_heads,
@@ -744,9 +733,9 @@ def _vector_kda_recur(
     cid = pl.get_block_idx()
     c_gam_t = c_gam.current()
     hg2 = n_heads // 2
-    for work in pl.range(cid, hg2 * batch, nc):
-        b = work % batch
-        h = h_offset + work // batch
+    for work in pl.range(cid, hg2 * b_count, nc):
+        b = b_base + work % b_count
+        h = h_offset + work // b_count
         # ================= A: decay / beta / gate activation =================
         dt = a_dtb.current()
         pl.load(dt, dt_bias, [h, 0])
@@ -790,13 +779,21 @@ def _vector_kda_recur(
             sn = c_snap[t % 2]
             _kda_update_vf(s, sn, kr, qr, gr, c_delta.current(), oc, t * _D)
             # Deferred one token so the state DMA overlaps the recurrence.
-            # (l2_cache_mode): add the L2 store hint here once pl.store exposes it.
+            # The write-back is pure streaming traffic (64 KiB per token per work
+            # item, 1.6 GB for the largest case) and must not evict the weights
+            # and activation panels that the Cube phases reuse, hence
+            # ``l2_cache_ctl=4``: bypass L2, keep existing lines Clean.  Measured
+            # (128,24): -3.9% end to end against the default policy; the same
+            # policy is what the cannbot-dsl reference implementation uses for
+            # ``mb >= 4``.
             if t > 0:
-                pl.store(recurrent_state, c_snap[prev_buf], [prev_idx * st_stride + h * _D, 0])
+                pl.store(recurrent_state, c_snap[prev_buf],
+                         [prev_idx * st_stride + h * _D, 0], l2_cache_ctl=4)
             prev_buf = t % 2
             prev_idx = idx_t
             idx_t = idx_nxt
-        pl.store(recurrent_state, c_snap[prev_buf], [prev_idx * st_stride + h * _D, 0])
+        pl.store(recurrent_state, c_snap[prev_buf],
+                 [prev_idx * st_stride + h * _D, 0], l2_cache_ctl=4)
         # ---- RMSNorm + output gate (o stays in UB, no GM round-trip) ----
         _rmsgate_vf(oc, c_gam_t, gate.current(), c_rr.current(), rms_eps)
         obb = c_ob.current()
@@ -806,23 +803,27 @@ def _vector_kda_recur(
 
 def _cube_out_proj(c_acc0, c_acc1, c_a_l1, c_b0_l1, c_b1_l1,
                    c_a_l0, c_b0_l0, c_b1_l0, gated, wo_t, out_pad,
-                   nt_o, k_gated, m_tiles, accum):
-    """Cube output projection: one K segment of ``out = gated @ Wo``.
+                   nt_o, k_gated, m_base, m_count, k_tiles, accum):
+    """Cube output projection ``out = gated @ Wo`` for one M-wave.
 
-    Parameters are the L1/L0/Acc tile groups, then the GM tensors, then the
-    runtime tile counts; the DSL inlines this helper into the kernel.
-    ``accum`` selects the second K half, which atomically adds to ``out_pad``.
+    ``k_tiles`` is the number of K tiles this call reduces; ``accum=False``
+    stores them plainly, ``accum=True`` starts at K tile ``k_gated // 2`` and
+    atomically adds the second half.  The two halves are only used on the
+    single-wave path, where they let the first half overlap the second head
+    group's recurrence exactly as before.  A multi-wave launch instead calls
+    this once per wave with ``k_tiles = k_gated`` and ``accum=False``, so its
+    rows are written once over the whole K with no atomic accumulation.
     """
     nc_c = pl.get_block_num()
     cid_c = pl.get_block_idx()
     n2_o = (nt_o + 1) // 2
     k_half = k_gated // 2
-    for t in pl.range(cid_c, m_tiles * n2_o, nc_c):
-        i = t % m_tiles
-        j0 = (t // m_tiles) * 2
+    for t in pl.range(cid_c, m_count * n2_o, nc_c):
+        i = m_base + t % m_count
+        j0 = (t // m_count) * 2
         ac0 = c_acc0.current()
         ac1 = c_acc1.current()
-        for k in pl.range(0, k_half, 1):
+        for k in pl.range(0, k_tiles, 1):
             kk = k_half + k if accum else k
             ca = c_a_l1.next()
             cb0 = c_b0_l1.next()
@@ -875,12 +876,13 @@ def mega_recurrent_kda_kernel(
     recurrent_state: pl.Tensor[[pl.DYNAMIC, pl.DYNAMIC], pl.DT_FP32],
     rms_eps: pl.DT_FP32,
     scale: pl.DT_FP32,
+    waves: pl.DT_INT32,
 ):
     n_heads = dt_bias.shape[0]
     P = raw_decay.shape[1]  # noqa: N806, G.NAM.01
     batch = conv_state_indices.shape[0]
-    total = batch * n_heads
     st_stride = n_heads * _D
+    per_tile = MTile // _S
 
     vec_mem = pl.MemorySpace.Vec
     t1 = pl.TileType(shape=[1, _D], dtype=pl.DT_FP32, target_memory=vec_mem)
@@ -986,73 +988,185 @@ def mega_recurrent_kda_kernel(
     nt_d = raw_decay.shape[1] // _TILE
     nt_o = out_pad.shape[1] // _TILE
     k_gated = gated.shape[1] // _TILE
+    k_half = k_gated // 2
 
     hg2 = n_heads // 2
 
+    # Cross-core event map (16 ids available; W <= 2 uses eight and repeats none):
+    #   FIX 0/1   AIC -> AIV : wave w qkv ready   (id = w)
+    #   FIX 2/3   AIC -> AIV : wave w decay ready (id = 2 + w)
+    #   MTE3 4/5  AIV -> AIC : wave w head group 0 gated rows done (id = 4 + w)
+    #   MTE3 6/7  AIV -> AIC : wave w head group 1 gated rows done (id = 6 + w)
+    # The parity form generalises to larger W (an id is only re-set for wave w
+    # after the matching wave w-2 return event has been consumed), but the
+    # shipping rule caps W at 2 so no id is reused within a launch.
     with pl.section_cube():
-        _cube_front_proj(
-            c_a_l0, c_a_l1, c_acc0, c_acc1, c_acc2, c_acc3,
-            c_b0_l0, c_b0_l1, c_b1_l0, c_b1_l1, hidden_pad, k5_a_l0,
-            k5_a_l1, k5_b0_l0, k5_b0_l1, k5_b1_l0, k5_b1_l1, k5_b2_l0,
-            k5_b2_l1, k5_b3_l0, k5_b3_l1, k_a64_l0, k_a64_l1, k_b0_l0,
-            k_b0_l1, k_b1_l0, k_b1_l1, k_b2_l0, k_b2_l1, k_hidden,
-            m_tiles, nt_p, nt_q, proj2, qkv, wa_t,
-            wbeta_t, wgate_t, wqkv_t
-        )
-        _cube_decay_proj(
-            c_a_l0, c_a_l1, c_acc0, c_acc1, c_b0_l0, c_b0_l1,
-            c_b1_l0, c_b1_l1, m_tiles, nt_d, proj2, raw_decay,
-            wb_t
-        )
-        pl.system.bar_fix()
-        pl.system.set_cross_core(pipe=pl.PipeType.FIX, event_id=1)
+        nc_c = pl.get_block_num()
+        nt_all = nt_q + nt_p
+        if (m_tiles == 1 and waves == 1 and nc_c >= _N384_WIDE_CUT_CORES
+                and nt_all <= nc_c):
+            # 4P fusion: qkv and proj2 share one A panel and one task pool, so
+            # this single-M path stays one block and behaves as before.
+            _cube_qkv_fused4p(
+                c_a_l0, c_a_l1, c_acc0, c_b0_l0, c_b0_l1, pl.get_block_idx(),
+                hidden_pad, k_hidden, nc_c, nt_all, nt_q, proj2,
+                qkv, wa_t, wbeta_t, wgate_t, wqkv_t
+            )
+            pl.system.bar_fix()
+            pl.system.sync_all(core_type=pl.SyncCoreType.AIC_ONLY)
+            pl.system.set_cross_core(pipe=pl.PipeType.FIX, event_id=0)
+            _cube_decay_proj(
+                c_a_l0, c_a_l1, c_acc0, c_acc1, c_b0_l0, c_b0_l1,
+                c_b1_l0, c_b1_l1, m_tiles, 0, m_tiles, nt_d, proj2,
+                raw_decay, wb_t
+            )
+            pl.system.bar_fix()
+            pl.system.set_cross_core(pipe=pl.PipeType.FIX, event_id=2)
+            pl.system.wait_cross_core(pipe=pl.PipeType.MTE2, event_id=4)
+            _cube_out_proj(
+                c_acc0, c_acc1, c_a_l1, c_b0_l1, c_b1_l1, c_a_l0, c_b0_l0,
+                c_b1_l0, gated, wo_t, out_pad, nt_o, k_gated, 0, m_tiles,
+                k_half, False)
+            pl.system.wait_cross_core(pipe=pl.PipeType.MTE2, event_id=6)
+            _cube_out_proj(
+                c_acc0, c_acc1, c_a_l1, c_b0_l1, c_b1_l1, c_a_l0, c_b0_l0,
+                c_b1_l0, gated, wo_t, out_pad, nt_o, k_gated, 0, m_tiles,
+                k_half, True)
+        else:
+            for w in pl.range(0, waves, 1):
+                m_base = (m_tiles * w) // waves
+                m_end = (m_tiles * (w + 1)) // waves
+                m_count = m_end - m_base
+                _cube_front_qkv(
+                    c_a_l0, c_a_l1, c_acc0, c_acc1, c_acc2, c_acc3,
+                    c_b0_l0, c_b0_l1, c_b1_l0, c_b1_l1, hidden_pad, k5_a_l0,
+                    k5_a_l1, k5_b0_l0, k5_b0_l1, k5_b1_l0, k5_b1_l1, k5_b2_l0,
+                    k5_b2_l1, k5_b3_l0, k5_b3_l1, k_a64_l0, k_a64_l1, k_b0_l0,
+                    k_b0_l1, k_b1_l0, k_b1_l1, k_b2_l0, k_b2_l1, k_hidden,
+                    m_tiles, m_base, m_count, nt_q, qkv, wqkv_t
+                )
+                pl.system.bar_fix()
+                pl.system.sync_all(core_type=pl.SyncCoreType.AIC_ONLY)
+                if w % 2 == 0:
+                    pl.system.set_cross_core(pipe=pl.PipeType.FIX, event_id=0)
+                else:
+                    pl.system.set_cross_core(pipe=pl.PipeType.FIX, event_id=1)
+                _cube_front_proj2(
+                    c_a_l0, c_a_l1, c_acc0, c_acc1, c_b0_l0, c_b0_l1,
+                    c_b1_l0, c_b1_l1, hidden_pad, k_hidden, m_tiles, m_base,
+                    m_count, nt_p, proj2, wa_t, wbeta_t, wgate_t
+                )
+                pl.system.bar_fix()
+                pl.system.sync_all(core_type=pl.SyncCoreType.AIC_ONLY)
+                _cube_decay_proj(
+                    c_a_l0, c_a_l1, c_acc0, c_acc1, c_b0_l0, c_b0_l1,
+                    c_b1_l0, c_b1_l1, m_tiles, m_base, m_count, nt_d, proj2,
+                    raw_decay, wb_t
+                )
+                pl.system.bar_fix()
+                if waves > 1:
+                    pl.system.sync_all(core_type=pl.SyncCoreType.AIC_ONLY)
+                if w % 2 == 0:
+                    pl.system.set_cross_core(pipe=pl.PipeType.FIX, event_id=2)
+                else:
+                    pl.system.set_cross_core(pipe=pl.PipeType.FIX, event_id=3)
+                if w > 0:
+                    if (w - 1) % 2 == 0:
+                        pl.system.wait_cross_core(pipe=pl.PipeType.MTE2, event_id=4)
+                        pl.system.wait_cross_core(pipe=pl.PipeType.MTE2, event_id=6)
+                    else:
+                        pl.system.wait_cross_core(pipe=pl.PipeType.MTE2, event_id=5)
+                        pl.system.wait_cross_core(pipe=pl.PipeType.MTE2, event_id=7)
+                    prev_base = (m_tiles * (w - 1)) // waves
+                    _cube_out_proj(
+                        c_acc0, c_acc1, c_a_l1, c_b0_l1, c_b1_l1, c_a_l0,
+                        c_b0_l0, c_b1_l0, gated, wo_t, out_pad, nt_o,
+                        k_gated, prev_base, m_base - prev_base, k_gated, False)
+            # Drain the last wave's output projection.  With a single wave there
+            # is no next-wave recurrence to hide the whole-K reduction, so keep
+            # the original two-K-half split and its group-A/group-B overlap.
+            last_base = (m_tiles * (waves - 1)) // waves
+            if waves == 1:
+                pl.system.wait_cross_core(pipe=pl.PipeType.MTE2, event_id=4)
+                _cube_out_proj(
+                    c_acc0, c_acc1, c_a_l1, c_b0_l1, c_b1_l1, c_a_l0, c_b0_l0,
+                    c_b1_l0, gated, wo_t, out_pad, nt_o, k_gated, last_base,
+                    m_tiles - last_base, k_half, False)
+                pl.system.wait_cross_core(pipe=pl.PipeType.MTE2, event_id=6)
+                _cube_out_proj(
+                    c_acc0, c_acc1, c_a_l1, c_b0_l1, c_b1_l1, c_a_l0, c_b0_l0,
+                    c_b1_l0, gated, wo_t, out_pad, nt_o, k_gated, last_base,
+                    m_tiles - last_base, k_half, True)
+            else:
+                if (waves - 1) % 2 == 0:
+                    pl.system.wait_cross_core(pipe=pl.PipeType.MTE2, event_id=4)
+                    pl.system.wait_cross_core(pipe=pl.PipeType.MTE2, event_id=6)
+                else:
+                    pl.system.wait_cross_core(pipe=pl.PipeType.MTE2, event_id=5)
+                    pl.system.wait_cross_core(pipe=pl.PipeType.MTE2, event_id=7)
+                _cube_out_proj(
+                    c_acc0, c_acc1, c_a_l1, c_b0_l1, c_b1_l1, c_a_l0, c_b0_l0,
+                    c_b1_l0, gated, wo_t, out_pad, nt_o, k_gated, last_base,
+                    m_tiles - last_base, k_gated, False)
 
     with pl.section_vector():
         pl.load(c_gam.current(), gamma, [0])
-        pl.system.wait_cross_core(pipe=pl.PipeType.MTE2, event_id=0)
-        _vector_conv_qknorm(
-            P, b_hb1, b_hb2, b_oq, b_ok, b_ov, b_raw8b, b_red,
-            b_wbf, b_win, conv_num_accepted, conv_state, conv_state_indices,
-            conv_w, kg, n_heads, qg, qkv, scale, total, vg
-        )
-        # qg/kg/vg and gated are MTE3 stores; drain only that pipe.
-        pl.system.bar_mte3()
-        pl.system.sync_all(core_type=pl.SyncCoreType.AIV_ONLY)
-        pl.system.wait_cross_core(pipe=pl.PipeType.MTE2, event_id=1)
-        _vector_kda_recur(
-            a_log, a_bg, a_gb, a_dtb, a_rdb, batch, beta, c_delta, c_gam, c_ksum,
-            c_o8, c_ob, c_rr, c_snap,
-            c_st, dt_bias, gate, gated,
-            gexp, 0, kg, khat, lower_bound, n_heads,
-            num_accepted, proj2, qg, qhat, raw_decay, recurrent_state,
-            rms_eps, ssm_state_indices, st_stride, vconv, vg
-        )
-        # qg/kg/vg and gated are MTE3 stores; drain only that pipe.
-        pl.system.bar_mte3()
-        pl.system.sync_all(core_type=pl.SyncCoreType.AIV_ONLY)
-        pl.system.set_cross_core(pipe=pl.PipeType.MTE3, event_id=2)
-        _vector_kda_recur(
-            a_log, a_bg, a_gb, a_dtb, a_rdb, batch, beta, c_delta, c_gam, c_ksum,
-            c_o8, c_ob, c_rr, c_snap,
-            c_st, dt_bias, gate, gated,
-            gexp, hg2, kg, khat, lower_bound, n_heads,
-            num_accepted, proj2, qg, qhat, raw_decay, recurrent_state,
-            rms_eps, ssm_state_indices, st_stride, vconv, vg
-        )
-        # qg/kg/vg and gated are MTE3 stores; drain only that pipe.
-        pl.system.bar_mte3()
-        pl.system.sync_all(core_type=pl.SyncCoreType.AIV_ONLY)
-        pl.system.set_cross_core(pipe=pl.PipeType.MTE3, event_id=3)
-
-    with pl.section_cube():
-        pl.system.wait_cross_core(pipe=pl.PipeType.MTE2, event_id=2)
-        _cube_out_proj(
-            c_acc0, c_acc1, c_a_l1, c_b0_l1, c_b1_l1, c_a_l0, c_b0_l0,
-            c_b1_l0, gated, wo_t, out_pad, nt_o, k_gated, m_tiles, False)
-        pl.system.wait_cross_core(pipe=pl.PipeType.MTE2, event_id=3)
-        _cube_out_proj(
-            c_acc0, c_acc1, c_a_l1, c_b0_l1, c_b1_l1, c_a_l0, c_b0_l0,
-            c_b1_l0, gated, wo_t, out_pad, nt_o, k_gated, m_tiles, True)
+        for w in pl.range(0, waves, 1):
+            m_base = (m_tiles * w) // waves
+            m_end = (m_tiles * (w + 1)) // waves
+            b_base = m_base * per_tile
+            b_end = m_end * per_tile
+            if b_end > batch:
+                b_end = batch
+            b_count = b_end - b_base
+            if w % 2 == 0:
+                pl.system.wait_cross_core(pipe=pl.PipeType.MTE2, event_id=0)
+            else:
+                pl.system.wait_cross_core(pipe=pl.PipeType.MTE2, event_id=1)
+            _vector_conv_qknorm(
+                P, b_hb1, b_hb2, b_oq, b_ok, b_ov, b_raw8b, b_red,
+                b_wbf, b_win, conv_num_accepted, conv_state, conv_state_indices,
+                conv_w, kg, n_heads, qg, qkv, scale, b_base, b_count, vg
+            )
+            # qg/kg/vg and gated are MTE3 stores; drain only that pipe.
+            pl.system.bar_mte3()
+            pl.system.sync_all(core_type=pl.SyncCoreType.AIV_ONLY)
+            if w % 2 == 0:
+                pl.system.wait_cross_core(pipe=pl.PipeType.MTE2, event_id=2)
+            else:
+                pl.system.wait_cross_core(pipe=pl.PipeType.MTE2, event_id=3)
+            _vector_kda_recur(
+                a_log, a_bg, a_gb, a_dtb, a_rdb, b_base, b_count, beta, c_delta,
+                c_gam, c_ksum,
+                c_o8, c_ob, c_rr, c_snap,
+                c_st, dt_bias, gate, gated,
+                gexp, 0, kg, khat, lower_bound, n_heads,
+                num_accepted, proj2, qg, qhat, raw_decay, recurrent_state,
+                rms_eps, ssm_state_indices, st_stride, vconv, vg
+            )
+            # qg/kg/vg and gated are MTE3 stores; drain only that pipe.
+            pl.system.bar_mte3()
+            pl.system.sync_all(core_type=pl.SyncCoreType.AIV_ONLY)
+            if w % 2 == 0:
+                pl.system.set_cross_core(pipe=pl.PipeType.MTE3, event_id=4)
+            else:
+                pl.system.set_cross_core(pipe=pl.PipeType.MTE3, event_id=5)
+            _vector_kda_recur(
+                a_log, a_bg, a_gb, a_dtb, a_rdb, b_base, b_count, beta, c_delta,
+                c_gam, c_ksum,
+                c_o8, c_ob, c_rr, c_snap,
+                c_st, dt_bias, gate, gated,
+                gexp, hg2, kg, khat, lower_bound, n_heads,
+                num_accepted, proj2, qg, qhat, raw_decay, recurrent_state,
+                rms_eps, ssm_state_indices, st_stride, vconv, vg
+            )
+            # qg/kg/vg and gated are MTE3 stores; drain only that pipe.
+            pl.system.bar_mte3()
+            pl.system.sync_all(core_type=pl.SyncCoreType.AIV_ONLY)
+            if w % 2 == 0:
+                pl.system.set_cross_core(pipe=pl.PipeType.MTE3, event_id=6)
+            else:
+                pl.system.set_cross_core(pipe=pl.PipeType.MTE3, event_id=7)
 
 
 # ---------------------------------------------------------------------------
@@ -1142,6 +1256,51 @@ def _m_tile_for(rows):
 
 def _ceil_m(n, m):
     return (n + m - 1) // m * m
+
+
+_MAX_WAVES = 2
+# Minimum M-tile count before two waves pay off.  Each extra wave re-streams
+# the whole ``[H, 3P]`` qkv weight (132 MB at N=24, 33 MB at N=6), because the
+# weight does not stay resident between waves.  At ``m_tiles == 2`` that
+# re-read (measured +72 us on (32,24)) is larger than the overlap it buys, so
+# only grids of four or more tiles are split.
+_MIN_WAVED_MTILES = 4
+# At the widest AIC quota a four-tile grid is too shallow to amortise the
+# per-wave weight re-stream: the Cube front is already fast there, so the
+# overlap it buys is smaller than the extra ``[H, 3P]`` weight reads
+# (measured +5-6% on (64,12) at 32 AIC).  The same grid still wins at
+# 8/16/24/28 AIC, where the Cube phase is slower and the overlap window is
+# longer, so the wide quota additionally needs an eight-tile grid.
+_MIN_WAVED_MTILES_WIDE_QUOTA = 8
+_WIDE_QUOTA_CORES = 32
+
+
+def _wave_count(m_tiles, num_heads, cube):
+    """How many M-waves to split the cube front / recurrence pipeline into.
+
+    One wave only pays for itself when it still fills the Cube: with the N256
+    qkv path a wave has ``m_count * ceil(3N/2)`` jobs, so keep the smallest
+    wave at or above the AIC quota.  That check reduces to
+    ``waves <= m_tiles // need``.  ``W = 2`` measured best: ``W = 4`` adds two
+    more qkv-weight streams and was slower on (128,24) (1207 vs 1102 us); the
+    event ids also only need their 2-deep ring in that case.
+    """
+    m_tiles = int(m_tiles)
+    cube = int(cube)
+    if m_tiles < _MIN_WAVED_MTILES:
+        return 1
+    if cube >= _WIDE_QUOTA_CORES and m_tiles < _MIN_WAVED_MTILES_WIDE_QUOTA:
+        return 1
+    n2_q = (3 * int(num_heads) + 1) // 2
+    need = max(1, (cube + n2_q - 1) // n2_q)
+    waves = m_tiles // need
+    if waves > _MAX_WAVES:
+        waves = _MAX_WAVES
+    if waves > m_tiles:
+        waves = m_tiles
+    if waves < 1:
+        waves = 1
+    return waves
 
 
 _WORKSPACE_CACHE = {}
@@ -1347,6 +1506,11 @@ def mega_recurrent_kda_wrapper(
     # copies it.
     hidden_pad = hidden_states
 
+    waves = _wave_count(mpad // m_tile, num_heads, cube)
+    override = os.environ.get("MEGA_KDA_WAVES")
+    if override is not None:
+        waves = max(1, min(int(override), min(mpad // m_tile, _MAX_WAVES)))
+
     qkv = c["qkv"]
     raw_decay = c["raw_decay"]
     gated = c["gated"]
@@ -1362,7 +1526,8 @@ def mega_recurrent_kda_wrapper(
             dt_bias, a_log, float(lower_bound),
             conv_packed, conv_state, conv_state_indices, conv_num_accepted_tokens,
             output_norm_weight, ssm_state_indices, num_accepted_tokens,
-            recurrent_state.reshape(-1, _D), float(rms_norm_eps), float(scale))
+            recurrent_state.reshape(-1, _D), float(rms_norm_eps), float(scale),
+            waves)
     # ``out_pad`` is freshly allocated per call, so the real rows can be
     # returned as a view: no extra allocation and no D2D copy.
     return out_pad[:rows].view(batch, _S, hidden_size)

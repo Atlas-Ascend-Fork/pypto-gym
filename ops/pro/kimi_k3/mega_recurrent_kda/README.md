@@ -124,13 +124,18 @@ out = mega_recurrent_kda_wrapper(
 - `S`、`H`、`N` 与 `B` 都是运行时量，同一个 kernel 定义服务全部形状；只有 `MTile`
   （32 / 64 / 128）随 `B·S` 在三档编译期特化间选择，换档会触发一次重编译（见 `DESIGN.md` 第 1 节）。
 - 全部张量需同设备且连续；`conv_state` 与 `recurrent_state` 必须由调用方提供可写张量。
+- 状态写回使用 `pl.store(..., l2_cache_ctl=4)` 绕过 L2（端到端约快 4%）。该接口要求
+  `pypto_pro.language.store` 带 `l2_cache_ctl` 参数（已在 pypto 0.3.0 的含参构建上验证）。
 - 核数不在签名内；支持的 AIC 配额固定为 **8 / 16 / 24 / 28 / 32**，默认取设备上可用的
   最大配额（由 `pypto_pro.runtime.platform.get_platform_info().core_num` 读取：Ascend 950 有多种型号，28 核 SKU 默认 28，32 核及以上设备默认 32）。可用 `MEGA_KDA_CUBE_CORES` 在支持集合内
   覆盖，其它值在 host 侧报 `ValueError`；AIV 数恒为其 2 倍。
 - 输出 `out` 是每次调用新分配的张量，不别名跨调用缓存，调用方可长期持有。
 - 单次调用只下发一个 kernel；host 侧只做参数校验和缓存查找，不做权重格式转换、A 操作数 padding 或输出拷贝。
-- 已知非契约差异：`out` 的 K 段累加走 `AtomicAdd`，同一输入两次运行的输出可有 1–2 个 BF16
-  ULP 的差异，远小于 `5e-3` 容差。
+- 已知非契约差异：未分波形状的 `out` K 段累加仍走 `AtomicAdd`，同一输入两次运行的输出可有
+  1–2 个 BF16 ULP 的差异，远小于 `5e-3` 容差；已分波形状按波整 K 一次写出，输出确定。
+- 分波重叠：cube 前段与递归段按波流水（`W = 2`，`MEGA_KDA_WAVES` 仅供复现、钳在 `[1, 2]`）。
+  触发条件是 `m_tiles ≥ 4` 且每波任务数不小于 AIC 配额，32 AIC 全配额下还要求 `m_tiles ≥ 8`；
+  因此 32 AIC 下的 `m_tiles = 4..7`、以及 N=6 在 24 / 28 AIC 下的 `m_tiles = 4` 仍是单波。
 
 ## 调用示例
 
