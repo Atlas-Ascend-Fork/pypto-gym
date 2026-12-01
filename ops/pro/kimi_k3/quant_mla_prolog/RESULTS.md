@@ -178,7 +178,7 @@ scale 本身只占全部权重字节的 2.4%。`T > 128` 时 front 拍序（`(n,
 命令从仓库根目录执行。
 
 ```bash
-D=ops/pypto_pro/kimi_k3/quant_mla_prolog
+D=ops/pro/kimi_k3/quant_mla_prolog
 
 # 数值：CPU 真值自检（不需要 NPU）与全量用例
 python3 $D/tests/assets/quant_mla_prolog_golden_cpu.py

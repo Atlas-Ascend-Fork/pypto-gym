@@ -146,7 +146,7 @@ MX scale 的"群"宽度是 64 个元素一对（一对 = 两个 E8M0 字节，�
 
 ```python
 import sys
-sys.path.insert(0, "ops/pypto_pro/kimi_k3/quant_mla_prolog/op_kernel")
+sys.path.insert(0, "ops/pro/kimi_k3/quant_mla_prolog/op_kernel")
 
 import torch
 import torch_npu  # noqa: F401  注册 torch.npu 后端
@@ -194,7 +194,7 @@ print(list(outputs), outputs["q"].shape, outputs["descale_q"].shape)
 运行测试：
 
 ```bash
-D=ops/pypto_pro/kimi_k3/quant_mla_prolog
+D=ops/pro/kimi_k3/quant_mla_prolog
 python3 $D/tests/assets/quant_mla_prolog_golden_cpu.py        # CPU 真值自检，不需要 NPU
 TILE_FWK_DEVICE_ID=0 pytest $D/tests -q                       # 全量用例
 TILE_FWK_DEVICE_ID=0 pytest $D/tests -q -k t8                 # 单个用例

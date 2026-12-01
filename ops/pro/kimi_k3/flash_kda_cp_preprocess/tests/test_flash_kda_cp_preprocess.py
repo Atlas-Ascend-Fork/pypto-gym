@@ -66,13 +66,14 @@ class _CaseInputs(NamedTuple):
 
 
 def _make_case(device, layout, n_kv, n_v, seq_len, seed=53, boundaries=None):
+    # Keep every random input on this local CPU generator for reproducible CI.
     gen = torch.Generator().manual_seed(seed)
     if layout == "TND":
         total = sum(boundaries[i + 1] - boundaries[i] for i in range(len(boundaries) - 1))
         q = torch.randn(total, n_kv, D, generator=gen).bfloat16().to(device)
-        k = torch.randn_like(q)
+        k = torch.randn(q.shape, generator=gen).bfloat16().to(device)
         v = torch.randn(total, n_v, D, generator=gen).bfloat16().to(device)
-        g = torch.randn_like(v)
+        g = torch.randn(v.shape, generator=gen).bfloat16().to(device)
         beta = torch.randn(total, n_v, generator=gen).bfloat16().to(device)
         cu = torch.tensor(boundaries, dtype=torch.int32, device=device)
     else:
@@ -84,8 +85,8 @@ def _make_case(device, layout, n_kv, n_v, seq_len, seed=53, boundaries=None):
             q = torch.randn(1, seq_len, n_kv, D, generator=gen).bfloat16().to(device)
             v = torch.randn(1, seq_len, n_v, D, generator=gen).bfloat16().to(device)
             beta = torch.randn(1, seq_len, n_v, generator=gen).bfloat16().to(device)
-        k = torch.randn_like(q)
-        g = torch.randn_like(v)
+        k = torch.randn(q.shape, generator=gen).bfloat16().to(device)
+        g = torch.randn(v.shape, generator=gen).bfloat16().to(device)
         cu = None
     a_log = torch.linspace(-1.0, 0.5, n_v, dtype=torch.float32, device=device)
     dt_bias = torch.randn(n_v, D, generator=gen).to(device)
