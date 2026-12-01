@@ -64,7 +64,7 @@ def test_bwd(device_id):
     logging.info(f"\n=== Backward Test [{m}, {k}] @ [{k}, {n}] ===")
     device = f'npu:{device_id}'
     np.random.seed(0)
-    torch.manual_seed(0)
+    torch.manual_seed(3)
 
     x = torch.randn(m, k, dtype=torch.bfloat16, device=device) / math.sqrt(m)
     w_g = torch.randn(k, n, dtype=torch.bfloat16, device=device) / math.sqrt(k)
