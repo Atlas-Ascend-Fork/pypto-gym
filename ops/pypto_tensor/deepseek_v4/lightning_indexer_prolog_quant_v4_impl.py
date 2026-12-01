@@ -23,7 +23,6 @@ Example:
     See test_lightning_indexer_prolog_quant.py for usage examples.
 """
 
-import math
 from dataclasses import dataclass
 import torch
 from torch._subclasses.fake_tensor import FakeTensor
@@ -31,7 +30,7 @@ from torch._dynamo import allow_in_graph
 import pypto
 
 
-from deepseek_v4.common import inverse_rope_3d, quant_tensor
+from deepseek_v4.common import PrologCtx, quant_lightning_indexer_prolog_compute
 
 
 @dataclass
@@ -204,105 +203,10 @@ def quant_lightning_indexer_prolog_kernel(
         It configures pass options for memory optimization and calls the core
         computation function.
     """
-
-    idx_wq_b.set_cache_policy(pypto.CachePolicy.NONE_CACHEABLE, True)
-    weights_proj.set_cache_policy(pypto.CachePolicy.NONE_CACHEABLE, True)
-    hadamard.set_cache_policy(pypto.CachePolicy.NONE_CACHEABLE, True)
-    x_dtype = x.dtype
-    # dynamic axis
-    t = qr.shape[0]
-    # static axes
-    q_lora_rank = qr.shape[1]
-    h = x.shape[1]
-    idx_nq = weights_proj.shape[1]
-    head_dim = hadamard.shape[0]
-    rope_dim = cos.shape[1]
-
-    # Reshape inplace will not generate data move
-    w_qb_scale = pypto.reshape(idx_wq_b_scale, [1, idx_nq * head_dim], inplace=True)
-    hadamard_q = pypto.reshape(hadamard, [1, head_dim, head_dim], inplace=True)
-
-    unroll_list = tile_config.unroll_list
-    for t_idx, unrollLength in pypto.loop_unroll(
-        0,
-        t,
-        1,
-        name="IndexerPrologLoop",
-        idx_name="t_idx",
-        unroll_list=unroll_list,
-    ):
-        # use for perf optimization
-        pypto.experimental.set_operation_options(combine_axis=True)
-        t_tile = unrollLength
-        qr_in = pypto.view(qr, [t_tile, q_lora_rank], [t_idx, 0])
-        qs_in = pypto.view(qr_scale, [t_tile, 1], [t_idx, 0])
-        pypto.set_semantic_label("Query-Linear")
-        # (t_tile, q_lora_rank) @ (q_lora_rank, idx_nq * head_dim) --> (t_tile, idx_nq * head_dim)
-        pypto.set_cube_tile_shapes(
-            [128, 128], [256, 1024], [256, 256]
-        )
-        q_s32 = pypto.matmul(qr_in, idx_wq_b, pypto.DT_INT32)
-
-        pypto.set_semantic_label("Query-Dequant")
-        pypto.set_vec_tile_shapes(1, idx_nq * head_dim)
-        q_f32 = pypto.cast(q_s32, pypto.DT_FP32)
-        # (t_tile, idx_nq * head_dim), fp32, last dim brc
-        q_f32 = q_f32 * qs_in
-        # (t_tile, idx_nq * head_dim), fp32, first dim brc
-        q_f32 = q_f32 * w_qb_scale
-        q_cast = pypto.cast(q_f32, x_dtype)
-        q_re = pypto.reshape(q_cast, [t_tile, idx_nq, head_dim])
-
-        # UB view
-        q_nope = pypto.view(q_re, [t_tile, idx_nq, head_dim - rope_dim], [0, 0, 0])
-        q_rope = pypto.view(
-            q_re, [t_tile, idx_nq, rope_dim], [0, 0, head_dim - rope_dim]
-        )
-
-        rope_cos = pypto.view(cos, [t_tile, rope_dim], [t_idx, 0])
-        rope_sin = pypto.view(sin, [t_tile, rope_dim], [t_idx, 0])
-
-        q_roped = inverse_rope_3d(q_rope, rope_cos, rope_sin)
-
-        pypto.set_vec_tile_shapes(1, idx_nq, head_dim)
-        q_assemble = pypto.tensor([t_tile, idx_nq, head_dim], x_dtype, "q_assemble")
-        pypto.assemble(pypto.clone(q_nope), [0, 0, 0], q_assemble)
-        pypto.assemble(q_roped, [0, 0, head_dim - rope_dim], q_assemble)
-
-        pypto.set_semantic_label("Hadamard-Compute")
-        # (t_tile, idx_nq, head_dim) @ (1, head_dim, head_dim) -> (t_tile, idx_nq, head_dim)
-        pypto.set_cube_tile_shapes(
-            [idx_nq, idx_nq], [head_dim, head_dim], [head_dim, head_dim]
-        )
-        q_hadamard = pypto.matmul(
-            q_assemble, hadamard_q, x_dtype
-        )  # (t_tile, idx_nq, head_dim)
-        pypto.set_vec_tile_shapes(1, idx_nq, head_dim)
-        q_res, q_scale_res = quant_tensor(q_hadamard)
-        q_scale_out = pypto.reshape(q_scale_res, [t_tile, idx_nq])
-        pypto.set_vec_tile_shapes(t_tile, idx_nq)
-        q_scale_cast = pypto.cast(q_scale_out, pypto.DT_FP16)
-
-        pypto.assemble(q_res, [t_idx, 0, 0], q)
-        pypto.assemble(q_scale_cast, [t_idx, 0], q_scale)
-
-        pypto.set_semantic_label("Weight-Compute")
-        x_in = pypto.view(x, [t_tile, h], [t_idx, 0])
-        # (t_tile, h) @ (h, idx_nq) --> (t_tile, idx_nq)
-        pypto.set_cube_tile_shapes(
-            [32, 64],
-            [h // 4, h],
-            [idx_nq // 4, idx_nq // 4],
-        )
-        pypto.set_vec_tile_shapes(t_tile, idx_nq)
-        weights_fp32 = pypto.cast(
-            pypto.matmul(x_in, weights_proj, x_dtype), pypto.DT_FP32
-        )
-        weights_mul = pypto.mul(
-            weights_fp32, 1.0 / (math.sqrt(idx_nq) * math.sqrt(head_dim))
-        )
-        weights_fp16 = pypto.cast(weights_mul, pypto.DT_FP16)
-        pypto.assemble(weights_fp16, [t_idx, 0], weights)
+    quant_lightning_indexer_prolog_compute(PrologCtx(
+        qr, idx_wq_b, x, weights_proj, cos, sin, hadamard, qr_scale, idx_wq_b_scale,
+        q, weights, q_scale, tile_config.unroll_list,
+    ))
 
 
 pyptolib = torch.library.Library("pypto", "FRAGMENT")

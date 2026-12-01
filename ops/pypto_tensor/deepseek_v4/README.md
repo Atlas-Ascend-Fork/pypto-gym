@@ -543,3 +543,122 @@ torch.ops.pypto.hc_pre(
 python3  tests/ops/deepseek_v4/test_hc_pre.py
 
 ```
+
+
+# QuantLightningIndexerFlashAttention
+ 
+## Product Support
+ 
+- Ascend 950PR：支持
+- Atlas A3 训练系列产品/Atlas A3 推理系列产品：支持
+- Atlas A2 训练系列产品/Atlas A2 推理系列产品：支持
+ 
+ 
+## Function Description
+ 
+- **API Function**: The QuantLightningIndexerFlashAttention operator fuses three sequential stages of the DeepSeek V4 Lightning Attention path into a single PyPTO operator, significantly improving inference performance during the decode phase by eliminating intermediate data round-trips and redundant inputs.
+ 
+- **Fused Stages**:
+ 
+    - **Prolog Stage** (from QuantLightningIndexerProlog): Performs linear transformation, inverse rotary position embedding, Hadamard transform, and quantization on the quantized low-rank query `qr`, generating `q` (`int8`), `q_scale` (`fp16`), and `weights` (`fp16`) required by the indexer.
+    - **Indexer Stage** (from DeepSeek V3.2 LightningIndexer): Computes weighted dot products using the outputs from the Prolog stage and the paged `int8` key cache, then performs TopK selection to output sparse token indices `topk_res` (`int32`).
+    - **SCFA Stage** (from SparseCompressedFlashAttention): Gathers relevant tokens from the compressed KV cache according to the TopK indices and performs sparse-compressed attention computation, outputting `attention_out` (`bf16`).
+ 
+- **Fusion Benefits**:  
+  Compared to separately calling Lightning Indexer Prolog, Lightning Indexer, and Sparse Compressed Flash Attention, the fused operator provides the following advantages:
+  - `q`, `q_scale`, and `weights` remain as in-kernel scratch memory and are not returned to the eager context, reducing memory access overhead.
+  - `topk_res` serves as a bridge tensor between the Prolog and SCFA stages, being written and read within the kernel, avoiding data round-trips and boundary reshape operations.
+  - `act_seq_key` and `block_table` are shared between the Indexer and SCFA stages and only need to be passed once, reducing the number of input parameters and dispatch overhead.
+ 
+ 
+## Function Prototype
+ 
+```
+torch.ops.pypto.quant_lightning_indexer_flash_attention(
+    # Prolog stage inputs
+    qr, 
+    idx_wq_b, 
+    x, 
+    weights_proj, 
+    cos, 
+    sin, 
+    hadamard,
+    qr_scale, 
+    idx_wq_b_scale,
+    # Indexer stage inputs
+    idx_key_cache, 
+    idx_key_scale, 
+    act_seq_key, 
+    block_table,
+    # SCFA stage inputs
+    query, 
+    q_act_seqs, 
+    ori_kv, 
+    cmp_kv, 
+    ori_block_table, 
+    atten_sink,
+    # Parameters
+    selected_count, 
+    n_q, 
+    softmax_scale, 
+    win_size, 
+    cmp_ratio
+) -> (Tensor)
+```
+## Parameter Description
+ 
+### Prolog Stage Parameters (from QuantLightningIndexerProlog)
+ 
+- **`qr`** (`Tensor`): Required parameter. Left input for q matrix computation. Non-contiguous data is not supported. Data format supports ND. Data type supports `int8`. When `layout_query` is TND, shape is `[t, q_lora_rank]`.
+- **`idx_wq_b`** (`Tensor`): Required parameter. Right input for q matrix computation. Non-contiguous data is not supported. Data format supports ND. Data type supports `int8`. When `layout_query` is TND, shape is `[q_lora_rank, idx_nq * head_dim]`.
+- **`x`** (`Tensor`): Required parameter. Left input for weights matrix computation. Non-contiguous data is not supported. Data format supports ND. Data type supports `bfloat16`. When `layout_query` is TND, shape is `[t, h]`.
+- **`weights_proj`** (`Tensor`): Required parameter. Right input for weights matrix computation. Non-contiguous data is not supported. Data format supports ND. Data type supports `bfloat16`. When `layout_query` is TND, shape is `[h, idx_nq]`.
+- **`cos`** (`Tensor`): Required parameter. Used for positional encoding computation of q. Non-contiguous data is not supported. Data format supports ND. Data type supports `float32`. When `layout_query` is TND, shape is `[t, rope_dim]`.
+- **`sin`** (`Tensor`): Required parameter. Used for positional encoding computation of q. Non-contiguous data is not supported. Data format supports ND. Data type supports `float32`. When `layout_query` is TND, shape is `[t, rope_dim]`.
+- **`hadamard`** (`Tensor`): Required parameter. Right input for Hadamard matrix computation of q. Non-contiguous data is not supported. Data format supports ND. Data type supports `bfloat16`. When `layout_query` is TND, shape is `[head_dim, head_dim]`.
+- **`qr_scale`** (`Tensor`): Required parameter. Dequantization scale input after qr matrix computation. Non-contiguous data is not supported. Data format supports ND. Data type supports `float32`. When `layout_query` is TND, shape is `[t, 1]`.
+- **`idx_wq_b_scale`** (`Tensor`): Required parameter. Multiplication input after qr matrix computation. Non-contiguous data is not supported. Data format supports ND. Data type supports `float32`. When `layout_query` is TND, shape is `[idx_nq * head_dim, 1]`.
+ 
+### Indexer Stage Parameters (from DeepSeek V3.2 LightningIndexer)
+ 
+- **`idx_key_cache`** (`Tensor`): Required parameter. Paged `int8` key cache in PageAttention format. Non-contiguous data is not supported. Data format supports ND. Data type supports `int8`. Shape is `[block_num, block_size, 1, head_dim]`, where `block_size` is `128`.
+- **`idx_key_scale`** (`Tensor`): Required parameter. Quantization scale factor for key cache. Non-contiguous data is not supported. Data format supports ND. Data type supports `float16`. Shape is `[block_num, block_size, 1, 1]`, one scale value per token.
+- **`act_seq_key`** (`Tensor`): Required parameter. Actual key sequence length for each batch. Data format supports ND. Data type supports `int32`. Shape is `[b]`. This parameter is shared between the Indexer and SCFA stages (equivalent to SCFA's `seqused_kv`) and only needs to be passed once.
+- **`block_table`** (`Tensor`): Required parameter. PageAttention block mapping table for c4a cache storage. Data format supports ND. Data type supports `int32`. Shape is `[b, max_blocks]`. This parameter is shared between the Indexer and SCFA stages (equivalent to SCFA's `cmp_block_table`) and only needs to be passed once.
+ 
+### SCFA Stage Parameters (from SparseCompressedFlashAttention)
+ 
+- **`query`** (`Tensor`): Required parameter. Corresponds to $Q$ in the formula. Non-contiguous data is not supported. Data format supports ND. Data type supports `bfloat16`. Shape is `[t * n_q, d]`, where `n_q` only supports `64`.
+- **`q_act_seqs`** (`Tensor`): Required parameter. Effective when `layout_query` is TND. Represents the prefix sum of valid token counts for query across different batches. Dimension is `[B+1]`. Data type supports `int32`.
+- **`ori_kv`** (`Tensor`): Required parameter. Original (window) KV cache, corresponds to part of $\tilde{K}$ and $\tilde{V}$ in the formula. Non-contiguous data is not supported. Data format supports ND. Data type supports `bfloat16`. Shape is `[block_num1 * ori_block_size, KV_N * D]`, where `ori_block_size` is `128` and `KV_N` only supports `1`.
+- **`cmp_kv`** (`Tensor`): Required parameter. Compressed KV cache, corresponds to part of $\tilde{K}$ and $\tilde{V}$ in the formula. Non-contiguous data is not supported. Data format supports ND. Data type supports `bfloat16`. Shape is `[block_num2 * cmp_block_size, KV_N * D]`, where `cmp_block_size` is `128`.
+- **`ori_block_table`** (`Tensor`): Required parameter. Block mapping table for `ori_kv` storage in PageAttention. Data format supports ND. Data type supports `int32`. Shape is `[b, max_blocks]`.
+- **`atten_sink`** (`Tensor`): Required parameter. Attention sink tensor. Data format supports ND. Data type supports `float32`. Shape is `[n_q]`.
+ 
+### Common Parameters
+ 
+- **`selected_count`** (`int`): Required parameter. Number of TopK sparse selections. Data type supports `int`. Valid range is `(0, 128 * 1024]`. Typical value is `2048`.
+- **`n_q`** (`int`): Required parameter. Number of query heads. Data type supports `int`. Only supports `64`.
+- **`softmax_scale`** (`float`): Required parameter. Attention softmax scaling factor. Data type supports `float`.
+- **`win_size`** (`int`): Required parameter. Sliding window size. Data type supports `int`. Only supports `128`.
+- **`cmp_ratio`** (`int`): Required parameter. Compression ratio for `ori_kv`. Data type supports `int`. Only supports `4`.
+ 
+## Return Value Description
+ 
+- **`attention_out`** (`Tensor`): Sparse-compressed flash attention output. Data format supports ND. Data type supports `bfloat16`. Shape is `[t * n_q, d]`.
+ 
+ 
+## Constraints
+ 
+- This interface only supports the decode phase in inference scenarios.
+- This interface supports aclgraph mode.
+- `idx_nq`, `head_dim`, and `block_size` only support default values (`64`, `128`, and `128` respectively).
+- `q_lora_rank`, `h`, and `rope_dim` only support default values (`1024`, `4096`, and `64` respectively).
+- All input and output data layouts only support TND format.
+- All input and output data types only support the listed types; additional types are not supported.
+ 
+## Usage
+ 
+```
+python3 tests/ops/deepseek_v4/test_quant_lightning_indexer_flash_attention.py
+```

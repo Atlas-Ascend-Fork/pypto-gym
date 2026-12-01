@@ -17,7 +17,10 @@ Main Functions:
     - interleaved_rope_3d: attention common RoPE computation
     - rotate_half: rotate main function of rope
 """
+from collections import namedtuple
 from typing import Tuple
+import math
+
 import pypto
 from pypto import pypto_impl
 from pypto.operation import op_wrapper
@@ -236,3 +239,103 @@ def quant_tensor(x: pypto.Tensor):
     temp1 = pypto.full(scale_quant.shape, s8_one_value, pypto.DT_FP32)
     scale_dequant = temp1 / scale_quant
     return out_int8, scale_dequant
+
+
+PrologCtx = namedtuple("PrologCtx", [
+    "qr", "idx_wq_b", "x", "weights_proj", "cos", "sin", "hadamard", "qr_scale",
+    "idx_wq_b_scale", "q", "weights", "q_scale", "unroll_list",
+])
+
+PrologTileCtx = namedtuple("PrologTileCtx", [
+    "qr", "idx_wq_b", "qr_scale", "cos", "sin", "x", "weights_proj",
+    "hadamard_q", "w_qb_scale", "q", "weights", "q_scale", "x_dtype",
+    "q_lora_rank", "h", "idx_nq", "head_dim", "rope_dim",
+])
+
+
+def _prolog_query_tile(ctx: PrologTileCtx, t_idx, t_tile):
+    """Per-tile prolog: query linear, dequant and inverse RoPE."""
+    qr_in = pypto.view(ctx.qr, [t_tile, ctx.q_lora_rank], [t_idx, 0])
+    qs_in = pypto.view(ctx.qr_scale, [t_tile, 1], [t_idx, 0])
+    pypto.set_semantic_label("Query-Linear")
+    # (t_tile, q_lora_rank) @ (q_lora_rank, idx_nq * head_dim) --> (t_tile, idx_nq * head_dim)
+    pypto.set_cube_tile_shapes([128, 128], [256, 1024], [256, 256])
+    q_s32 = pypto.matmul(qr_in, ctx.idx_wq_b, pypto.DT_INT32)
+
+    pypto.set_semantic_label("Query-Dequant")
+    pypto.set_vec_tile_shapes(1, ctx.idx_nq * ctx.head_dim)
+    q_f32 = pypto.cast(q_s32, pypto.DT_FP32)
+    q_f32 = q_f32 * qs_in
+    q_f32 = q_f32 * ctx.w_qb_scale
+    q_cast = pypto.cast(q_f32, ctx.x_dtype)
+    q_re = pypto.reshape(q_cast, [t_tile, ctx.idx_nq, ctx.head_dim])
+
+    q_nope = pypto.view(q_re, [t_tile, ctx.idx_nq, ctx.head_dim - ctx.rope_dim], [0, 0, 0])
+    q_rope = pypto.view(q_re, [t_tile, ctx.idx_nq, ctx.rope_dim],
+                        [0, 0, ctx.head_dim - ctx.rope_dim])
+    rope_cos = pypto.view(ctx.cos, [t_tile, ctx.rope_dim], [t_idx, 0])
+    rope_sin = pypto.view(ctx.sin, [t_tile, ctx.rope_dim], [t_idx, 0])
+    q_roped = inverse_rope_3d(q_rope, rope_cos, rope_sin)
+
+    pypto.set_vec_tile_shapes(1, ctx.idx_nq, ctx.head_dim)
+    q_assemble = pypto.tensor([t_tile, ctx.idx_nq, ctx.head_dim], ctx.x_dtype, "q_assemble")
+    pypto.assemble(pypto.clone(q_nope), [0, 0, 0], q_assemble)
+    pypto.assemble(q_roped, [0, 0, ctx.head_dim - ctx.rope_dim], q_assemble)
+    return q_assemble
+
+
+def _prolog_hadamard_weight_tile(ctx: PrologTileCtx, q_assemble, t_idx, t_tile):
+    """Per-tile prolog: Hadamard transform, quantization and weights projection."""
+    pypto.set_semantic_label("Hadamard-Compute")
+    # (t_tile, idx_nq, head_dim) @ (1, head_dim, head_dim) -> (t_tile, idx_nq, head_dim)
+    pypto.set_cube_tile_shapes([ctx.idx_nq, ctx.idx_nq], [ctx.head_dim, ctx.head_dim],
+                               [ctx.head_dim, ctx.head_dim])
+    q_hadamard = pypto.matmul(q_assemble, ctx.hadamard_q, ctx.x_dtype)
+    pypto.set_vec_tile_shapes(1, ctx.idx_nq, ctx.head_dim)
+    q_res, q_scale_res = quant_tensor(q_hadamard)
+    q_scale_out = pypto.reshape(q_scale_res, [t_tile, ctx.idx_nq])
+    pypto.set_vec_tile_shapes(t_tile, ctx.idx_nq)
+    q_scale_cast = pypto.cast(q_scale_out, pypto.DT_FP16)
+    pypto.assemble(q_res, [t_idx, 0, 0], ctx.q)
+    pypto.assemble(q_scale_cast, [t_idx, 0], ctx.q_scale)
+
+    pypto.set_semantic_label("Weight-Compute")
+    x_in = pypto.view(ctx.x, [t_tile, ctx.h], [t_idx, 0])
+    # (t_tile, h) @ (h, idx_nq) --> (t_tile, idx_nq)
+    pypto.set_cube_tile_shapes([32, 64], [ctx.h // 4, ctx.h],
+                               [ctx.idx_nq // 4, ctx.idx_nq // 4])
+    pypto.set_vec_tile_shapes(t_tile, ctx.idx_nq)
+    weights_fp32 = pypto.cast(pypto.matmul(x_in, ctx.weights_proj, ctx.x_dtype), pypto.DT_FP32)
+    weights_mul = pypto.mul(weights_fp32, 1.0 / (math.sqrt(ctx.idx_nq) * math.sqrt(ctx.head_dim)))
+    weights_fp16 = pypto.cast(weights_mul, pypto.DT_FP16)
+    pypto.assemble(weights_fp16, [t_idx, 0], ctx.weights)
+
+
+def quant_lightning_indexer_prolog_compute(ctx: PrologCtx):
+    """Shared Lightning-Indexer prolog computation.
+
+    Computes the quantized indexer query (int8 + scale) and indexer weights
+    from the dequantized latent query ``qr``. Used by both the standalone
+    prolog kernel and the fused Lightning-Indexer + SCFA kernel.
+    """
+    ctx.idx_wq_b.set_cache_policy(pypto.CachePolicy.NONE_CACHEABLE, True)
+    ctx.weights_proj.set_cache_policy(pypto.CachePolicy.NONE_CACHEABLE, True)
+    ctx.hadamard.set_cache_policy(pypto.CachePolicy.NONE_CACHEABLE, True)
+    idx_nq = ctx.weights_proj.shape[1]
+    head_dim = ctx.hadamard.shape[0]
+    tile_ctx = PrologTileCtx(
+        qr=ctx.qr, idx_wq_b=ctx.idx_wq_b, qr_scale=ctx.qr_scale,
+        cos=ctx.cos, sin=ctx.sin, x=ctx.x, weights_proj=ctx.weights_proj,
+        hadamard_q=pypto.reshape(ctx.hadamard, [1, head_dim, head_dim], inplace=True),
+        w_qb_scale=pypto.reshape(ctx.idx_wq_b_scale, [1, idx_nq * head_dim], inplace=True),
+        q=ctx.q, weights=ctx.weights, q_scale=ctx.q_scale, x_dtype=ctx.x.dtype,
+        q_lora_rank=ctx.qr.shape[1], h=ctx.x.shape[1], idx_nq=idx_nq,
+        head_dim=head_dim, rope_dim=ctx.cos.shape[1],
+    )
+    for t_idx, unroll_length in pypto.loop_unroll(
+        0, ctx.qr.shape[0], 1, name="IndexerPrologLoop", idx_name="t_idx",
+        unroll_list=ctx.unroll_list,
+    ):
+        pypto.experimental.set_operation_options(combine_axis=True)
+        q_assemble = _prolog_query_tile(tile_ctx, t_idx, unroll_length)
+        _prolog_hadamard_weight_tile(tile_ctx, q_assemble, t_idx, unroll_length)
