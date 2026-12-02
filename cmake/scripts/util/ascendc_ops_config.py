@@ -299,7 +299,8 @@ def gen_all_config(root_dir, soc, out_dir, skip_binary_info_config, op_range="al
             check_single_op_is_void(root)
     all_json_files = [path for root in roots for path in get_specified_suffix_file(root, ".json")]
     relocatable_json_files = [path for path in all_json_files if path.endswith("_relocatable.json")]
-    normal_json_files = list(set(all_json_files) - set(relocatable_json_files))
+    relocatable_set = set(relocatable_json_files)
+    normal_json_files = [path for path in all_json_files if path not in relocatable_set]
     os.makedirs(out_dir, exist_ok=True)
 
     if op_range != "relocatable":
