@@ -13,6 +13,7 @@ import argparse
 import json
 import logging
 import os
+import shlex
 import shutil
 from dataclasses import dataclass
 
@@ -284,7 +285,7 @@ def main():
     args = parse_args()
     spec = build_patch_spec(args)
     patched_path = apply_runtime_patch(args, spec)
-    logger.info("export MODEL_PATH=%s", patched_path)
+    logger.info("export MODEL_PATH=%s", shlex.quote(patched_path))
 
 
 if __name__ == "__main__":

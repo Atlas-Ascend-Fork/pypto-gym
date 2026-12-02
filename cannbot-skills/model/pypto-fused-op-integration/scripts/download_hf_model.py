@@ -15,6 +15,7 @@ import importlib
 import inspect
 import logging
 import os
+import shlex
 
 logging.basicConfig(level=logging.INFO, format="%(message)s")
 logger = logging.getLogger("download_hf_model")
@@ -61,7 +62,7 @@ def main():
     args = parse_args()
     local_path = download_model(args)
     logger.info("Downloaded %s to %s", args.model_id, local_path)
-    logger.info("export MODEL_PATH=%s", local_path)
+    logger.info("export MODEL_PATH=%s", shlex.quote(local_path))
 
 
 if __name__ == "__main__":
