@@ -237,7 +237,7 @@ def emit_check_program(path: Path, hw_header: Path, gen_header: Path, ns, hw_str
         "        const bool fieldIsArray = std::strcmp(f.classType_, \"1\") == 0;",
         "        if (std::strcmp(f.name_, kNames[idx]) != 0 ||",
         "            std::strcmp(f.dtype_, kDtypes[idx]) != 0 ||",
-        "            isArray ? !fieldIsArray : !fieldIsScalar ||",
+        "            (isArray ? !fieldIsArray : !fieldIsScalar) ||",
         "            (isArray && f.arrSize_ != kArrLens[idx])) {",
         "            std::fprintf(stderr,",
         f"                \"[tiling_check] tiling layout check FAILED {op_type}: field[%zu] registered as \"",
