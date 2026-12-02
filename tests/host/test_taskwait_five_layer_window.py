@@ -9,44 +9,9 @@
 
 from __future__ import annotations
 
-import ast
-import importlib.util
-import json
-import logging
-import sys
-import time
-from dataclasses import dataclass
-from pathlib import Path
-
-import numpy as np
 import pytest
-import torch
 
-ROOT = Path(__file__).resolve().parents[2]
-CONVERT = ROOT / "cannbot-skills/model/pypto-convert-model/scripts"
-FUSED = ROOT / "cannbot-skills/model/pypto-fused-op-integration/scripts"
-PERF = ROOT / "cannbot-skills/ops/pypto-pro-op-perf-tune/scripts"
-
-
-def module(path):
-    """Load the complete production module and its actual sibling dependencies."""
-    sys.path.insert(0, str(path.parent))
-    spec = importlib.util.spec_from_file_location("host_" + path.stem, path)
-    loaded = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = loaded
-    spec.loader.exec_module(loaded)
-    return loaded
-
-
-def definitions(path, names, **namespace):
-    """Execute real definitions while isolating unrelated network/model imports."""
-    nodes = [
-        n for n in ast.parse(path.read_text()).body if getattr(n, "name", None) in names
-    ]
-    assert {n.name for n in nodes} == set(names)
-    namespace["__name__"] = __name__
-    exec(compile(ast.Module(body=nodes, type_ignores=[]), str(path), "exec"), namespace)
-    return namespace
+from host_support import FUSED, module
 
 
 @pytest.mark.parametrize("count", [5, 6, 7, 8, 12])

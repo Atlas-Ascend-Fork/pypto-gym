@@ -120,10 +120,11 @@ T=512 用例的数据量不足 0.11 MB，固定开销占比高，因此有效带
 - 实现与设计：`op_kernel/engram_hash.py`、`DESIGN.md`。
 - 精度：`tests/assets/engram_hash_golden.py`、`tests/test_engram_hash.py`（30 passed，
   1 skipped：未设置 `ENGRAM_HASH_BENCH` 时跳过采集用例）。
-- kernel 时间（刷 L2 口径）：
-  `ENGRAM_HASH_BENCH=1 ENGRAM_HASH_FLUSH_MB=256 msprof_profile_run.sh --warm-up=3
-  --output=<dir> -- python3 -m pytest tests/test_engram_hash.py -q -k benchmark -s`；
-  解析 `op_summary` 时过滤 flush kernel，按 `Task Start Time` 排序后每 15 行一组，
+- kernel 时间（刷 L2 口径）：历史采集在每次测量前用 256 MB 缓冲刷新 L2（cannbench
+  式归约清空），正式采集前预热 3 次，再用 msprof 采样
+  `ENGRAM_HASH_BENCH=1 python3 -m pytest tests/test_engram_hash.py -q -k benchmark -s`
+  的 kernel 时间（结果输出到独立采集目录）；解析 `op_summary` 时过滤 flush kernel，
+  按 `Task Start Time` 排序后每 15 行一组，
   对应用例顺序为 T=512/G=3、T=512/G=4、T=8001/G=3、T=8001/G=4（其后为 mask 开启的
   同序用例），取 10 次的均值与最小值。
 - 消融数据来自本机测量脚本（会话产物，未入库）。
