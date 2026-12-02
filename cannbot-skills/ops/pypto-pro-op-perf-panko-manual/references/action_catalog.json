@@ -186,6 +186,24 @@
     "conversion": true
   },
   {
+    "id": "F-26",
+    "stage": "frontend",
+    "prior_gain": 0.5,
+    "delta": "Move a diagonal scaling across a contraction to the operand with lower scaling and materialization cost: A @ (D @ B) = (A @ D) @ B for diagonal D on the contracted axis. Applies when scaling an internal operand creates repeated elementwise work or a temporary, and the other operand can absorb the same factors with less work after accounting for reuse, layout and transfers. Preserve the contracted axis, broadcasting, masks and ownership; do not move a scale across a nonlinear operation or an incompatible reduction. The algebraic identity alone does not establish floating-point equivalence: changes to rounding, accumulation, overflow or underflow must satisfy the frozen precision contract over the supported input range. Retain the original validation thresholds and include any new conversions and storage in the measured candidate."
+  },
+  {
+    "id": "F-27",
+    "stage": "frontend",
+    "prior_gain": 0.5,
+    "delta": "Defer multiplicative state updates across an interval with no additive contribution, carrying the composed scale until the state is needed. Applies when the existing validity predicate proves the additive term is absent in a recurrence S_next = a * S + b, and the multiplicative transforms compose in the original order with less cost than repeatedly touching S. Initialize a private carry to the identity for each independent state chain. Every reader must observe the logically scaled state: apply the carry in a compatible read or materialize it before an additive update, an incompatible consumer, an ownership handoff or final state delivery, then reset it when materialized. Preserve masks, update order and boundaries; never skip the decay itself or divide by a potentially zero carry. Reassociated multiplication must meet the frozen precision contract, including nonzero initial states, long inactive intervals, zero factors and strong decay where supported. Account for carry storage and materialization cost."
+  },
+  {
+    "id": "F-28",
+    "stage": "frontend",
+    "prior_gain": 0.5,
+    "delta": "Keep an authoritative recurrent state at its required precision while supplying a lower-precision shadow to read-only consumers. Applies when selected consumers permit that representation under the frozen precision contract and its compute or transfer saving can outweigh conversion, refresh and extra storage. Prove from the dataflow that neither the shadow nor results derived from it feed a state update or a control decision that affects the recurrence. Preserve the authoritative state, its update arithmetic and accumulation precision; refresh or invalidate the shadow after every relevant state write and synchronize its readers before reuse. Validate consumer outputs and the final authoritative state separately against the unchanged reference and tolerances, covering supported nonzero initial states, update masks and long recurrence chains. Repeated agreement between runs is not an accuracy check. Include shadow lifetime, conversions and all added memory in the candidate cost; reject the transform when the contract requires exact outputs that the shadow cannot preserve, or its permitted error is exceeded."
+  },
+  {
     "id": "S-1",
     "stage": "swimlane",
     "requires": ["has_cube_op"],
