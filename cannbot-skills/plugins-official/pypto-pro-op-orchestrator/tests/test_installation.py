@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import importlib.util
 import json
@@ -1045,6 +1046,193 @@ class InstalledDocumentationTest(unittest.TestCase):
             output = (result.stdout or "") + (result.stderr or "")
             self.assertEqual(result.returncode, 0, output)
             self.assertIn("0 findings", output)
+
+
+def knowledge_env_values(keys):
+    values = {}
+    for key in keys:
+        value = os.environ.get(key)
+        if value is not None:
+            values[key] = value
+    return values
+
+
+class OptionalKnowledgeTests(unittest.TestCase):
+    """The external knowledge base is an opt-in add-on, never a default install."""
+
+    def setUp(self):
+        self.sandbox = Path(tempfile.mkdtemp(prefix="pypto-optional-knowledge-"))
+        self.addCleanup(lambda: shutil.rmtree(self.sandbox, ignore_errors=True))
+        self.project = self.sandbox / "project"
+        self.project.mkdir()
+
+    def test_default_does_not_provision_anything(self):
+        with mock.patch.dict(os.environ, {}, clear=True), mock.patch.object(
+            installer, "provision_knowledge"
+        ) as provision:
+            result = installer.knowledge_state(self.project, "opencode")
+        provision.assert_not_called()
+        self.assertEqual(result["status"], "optional")
+        self.assertFalse(result["installed"])
+        self.assertFalse((self.project / ".cannbot").exists())
+        self.assertIn("disk_mb", result["cost"])
+
+    def test_opt_in_provisions(self):
+        ready = {"status": "ready", "cards": 5130, "root": "/tmp/knowledge"}
+        with mock.patch.dict(
+            os.environ, {installer.KNOWLEDGE_ENV: "1"}, clear=True
+        ), mock.patch.object(
+            installer, "provision_knowledge", return_value=ready
+        ) as provision:
+            result = installer.knowledge_state(self.project, "opencode")
+        provision.assert_called_once()
+        self.assertEqual(result["status"], "ready")
+
+    def test_existing_installation_is_reported_without_refresh(self):
+        write(self.project / ".cannbot/knowledge.env", "export X=1\n")
+        with mock.patch.dict(os.environ, {}, clear=True), mock.patch.object(
+            installer, "provision_knowledge"
+        ) as provision:
+            result = installer.knowledge_state(self.project, "opencode")
+        provision.assert_not_called()
+        self.assertEqual(result["status"], "installed")
+        self.assertTrue(result["installed"])
+
+    def test_notice_states_cost_benefit_and_usage(self):
+        notice = installer.KNOWLEDGE_NOTICE
+        self.assertIn("440MB", notice)
+        self.assertIn("60 秒", notice)
+        self.assertIn("一定几率", notice)
+        self.assertIn("调优效率", notice)
+        self.assertIn("一定要调优遇到瓶颈", notice)
+        self.assertIn("瓶颈", notice)
+        self.assertIn("使用方法", notice)
+        self.assertIn("使用外挂知识库调优", notice)
+
+    def test_usage_is_a_single_instruction(self):
+        usage = installer.KNOWLEDGE_USAGE.strip()
+        self.assertEqual(usage, "使用方法：告诉 Agent「使用外挂知识库调优」即可。")
+
+    def test_menu_offers_only_install_or_not(self):
+        menu = installer.KNOWLEDGE_MENU
+        self.assertIn("0) 不安装", menu)
+        self.assertIn("1) 安装", menu)
+        self.assertNotIn("2)", menu)
+        self.assertNotIn("3)", menu)
+        self.assertNotIn("最小", menu)
+        self.assertNotIn("完整", menu)
+        self.assertNotIn("CANNBOT_KNOWLEDGE=1", menu)
+        self.assertEqual(installer.KNOWLEDGE_PROFILES, ("none", "install"))
+
+    def test_menu_shows_cost_benefit_and_usage_before_the_choice(self):
+        menu = installer.KNOWLEDGE_MENU
+        for text in ("440MB", "一定几率", "调优效率", "建议：如果要安装", "一定要", "使用方法"):
+            self.assertIn(text, menu)
+        self.assertLess(menu.index("使用方法"), menu.index("0) 不安装"))
+        self.assertLess(menu.index("收益"), menu.index("0) 不安装"))
+
+    def test_prompt_is_skipped_without_a_terminal(self):
+        with mock.patch.object(installer.sys, "stdin", mock.Mock(isatty=lambda: False)), \
+             mock.patch.object(installer.sys, "stdout", mock.Mock(isatty=lambda: False)):
+            self.assertIsNone(installer.prompt_knowledge_profile(False))
+
+    def test_prompt_maps_numbers_to_profiles(self):
+        def choose(answer):
+            with mock.patch.object(installer.sys, "stdin", mock.Mock(isatty=lambda: True)), \
+                 mock.patch.object(installer.sys, "stdout", mock.Mock(isatty=lambda: True)), \
+                 mock.patch("builtins.input", return_value=answer):
+                return installer.prompt_knowledge_profile(False)
+
+        with open(os.devnull, "w") as sink, contextlib.redirect_stdout(sink):
+            self.assertEqual(choose(""), "none")
+            self.assertEqual(choose("0"), "none")
+            self.assertEqual(choose("1"), "install")
+            self.assertEqual(choose("2"), "none")
+
+    def test_cli_choice_sets_the_provisioning_environment(self):
+        for profile, expected in (
+            ("none", {}),
+            ("install", {installer.KNOWLEDGE_ENV: "1"}),
+        ):
+            with self.subTest(profile=profile), mock.patch.dict(
+                os.environ, {}, clear=True
+            ):
+                installer.apply_knowledge_profile(profile)
+                keys = knowledge_env_values(
+                    (
+                        installer.KNOWLEDGE_ENV,
+                        "CANNBOT_KNOWLEDGE_FULL",
+                        "CANNBOT_KNOWLEDGE_RESOURCES",
+                    )
+                )
+                if profile == "none":
+                    self.assertEqual(keys, {installer.KNOWLEDGE_ENV: "0"})
+                else:
+                    self.assertEqual(keys, expected)
+
+    def test_environment_choice_wins_over_the_menu(self):
+        with mock.patch.dict(
+            os.environ,
+            {installer.KNOWLEDGE_ENV: "1", "CANNBOT_KNOWLEDGE_FULL": "1"},
+            clear=True,
+        ), mock.patch.object(installer, "prompt_knowledge_profile") as prompt:
+            profile = installer.resolve_knowledge_profile(None, self.project)
+        prompt.assert_not_called()
+        self.assertEqual(profile, "install")
+
+    def test_choice_is_requested_before_installing(self):
+        with mock.patch.dict(os.environ, {}, clear=True), mock.patch.object(
+            installer, "prompt_knowledge_profile", return_value="none"
+        ) as prompt, mock.patch.object(
+            installer, "install", return_value={"plugin": "x"}
+        ) as install_call, mock.patch.object(
+            installer, "knowledge_state", return_value={"status": "optional"}
+        ), mock.patch.object(
+            installer.sys, "argv", ["x", "project", "opencode"]
+        ), open(os.devnull, "w") as sink, contextlib.redirect_stdout(sink):
+            installer.main()
+        prompt.assert_called_once()
+        install_call.assert_called_once()
+
+    def test_installed_state_still_prints_usage(self):
+        import io
+
+        with mock.patch.dict(os.environ, {}, clear=True), mock.patch.object(
+            installer, "prompt_knowledge_profile", return_value="none"
+        ), mock.patch.object(
+            installer, "install", return_value={"plugin": "x"}
+        ), mock.patch.object(
+            installer, "knowledge_state", return_value={"status": "installed"}
+        ), mock.patch.object(
+            installer.sys, "argv", ["x", "project", "opencode"]
+        ):
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                installer.main()
+        self.assertIn("使用方法", err.getvalue())
+        self.assertIn("使用外挂知识库调优", err.getvalue())
+
+    def test_cli_reports_optional_knowledge_and_writes_no_state(self):
+        env = {key: value for key, value in os.environ.items()
+               if not key.startswith("CANNBOT_")}
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(PLUGIN_ROOT / "scripts/install_opencode.py"),
+                "project",
+                "opencode",
+            ],
+            cwd=str(self.project),
+            capture_output=True,
+            text=True,
+            env=env,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        payload = json.loads(result.stdout)
+        self.assertEqual(payload["knowledge"]["status"], "optional")
+        self.assertIn("外挂知识库", result.stderr)
+        self.assertFalse((self.project / ".cannbot").exists())
 
 
 if __name__ == "__main__":

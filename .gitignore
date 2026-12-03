@@ -93,3 +93,5 @@ msprof_output/
 custom
 tmp
 delivery
+.opencode
+.cannbot

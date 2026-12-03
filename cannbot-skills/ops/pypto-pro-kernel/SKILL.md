@@ -35,7 +35,7 @@ For supplied code, inspect its source and evidence first. Read selected section 
 | --- | --- |
 | Implement or adapt a kernel | Resolve [contract/resources](references/workflows/authoring.md#preflight-decisions) and matching [feature triggers](references/workflows/authoring.md#feature-triggers); validate one complete slice before extending it |
 | Fix a parse, compile, numerical or device failure | Read the original diagnostic and query its unresolved operation; use [debugging](references/workflows/debugging.md) when the boundary still needs classification |
-| Optimize a correct kernel | [Measure the gap to the actual target](references/workflows/optimization.md#first-comparison-for-an-explicit-target), then compare the change with the best predicted benefit relative to validation cost. Configuration and structural changes compete on that basis; neither is a mandatory preliminary phase. Deliver when the original checker and target pass |
+| Optimize a correct kernel | [Measure the gap to the actual target](references/workflows/optimization.md#first-comparison-for-an-explicit-target), then compare the change with the best predicted benefit relative to validation cost. Configuration and structural changes compete on that basis; neither is a mandatory preliminary phase. Deliver when the original checker and target pass. External knowledge is off by default and opt-in only: see [explicitly requested modes](#explicitly-requested-modes) |
 | Run a supplied evaluator or measure time | Verify the [actual imported callable, numerical gate and score configuration](references/verification/board-runs.md#integrate-a-supplied-evaluator), then [qualify one representative capture](references/verification/native-timing.md#verify-capture-before-expanding-performance-coverage). Use its original invocation; inspect further evaluator internals only for a concrete unresolved failure |
 | Prepare a performance card | Follow the [contribution workflow](references/knowledge-cards/CONTRIBUTING.md#contribute-a-card) for content quality, runnable comparisons, language alignment and measured evidence |
 | Review a performance card or audit existing cards | Use the [review workflow](references/knowledge-cards/REVIEW.md#review-a-card) to pin material, verify sources and measurements, conduct a card-only blind test, and report supported findings and recommendations |
@@ -47,6 +47,13 @@ For performance cards, pass `--cards-root references/knowledge-cards` from the s
 For a fused compute-communication (MC2) kernel — AllGather, ReduceScatter, AllReduce or AlltoAll combined with matmul — read [pypto-pro-mc2-op](../pypto-pro-mc2-op/SKILL.md) before designing the orchestration: it owns the timeline derivation, the window/channel/signal constraints and the MC2-specific correctness gate. Return here for language syntax, checks and timing. The [card-source contract](references/tooling/optimization.md#optional-performance-card-source) owns coverage and applicability; a card does not establish current runtime support or performance.
 
 Open only the rows matching the current uncertainty. The [reference index](references/index.md) routes other patterns and APIs.
+
+### Explicitly requested modes
+
+Coverage mode and external knowledge are opt-in only: they run only when the user explicitly asks for them, and stay off by default. When off, do not run them and do not read their references.
+
+- Coverage mode: run it only when the user asks to avoid missing known optimizations; selecting a card library does not request it. Otherwise do not enumerate and do not read [coverage mode](references/workflows/optimization-coverage.md).
+- External knowledge: `cannbot-knowledge` is an optional source provisioned by the plugin installer, not part of this skill. When the user asks for CANN/operator/tuning experience or tuning has stalled, mention that this optional source exists; the user decides whether to install it. Do not query it and do not read [external knowledge](references/tooling/external-knowledge.md) unless the user explicitly requests it (for example `使用外挂知识库调优`); a checkout that merely exists is not consent. After a request, verify the installation with `python scripts/setup_external_knowledge.py --check`; when it is absent, report it as unavailable and continue without downloading or rebuilding the index. Consult this skill's references first, query only for a specific remaining gap, and treat returned cards as candidates rather than acceptance.
 
 ## Query, check, execute, decide
 

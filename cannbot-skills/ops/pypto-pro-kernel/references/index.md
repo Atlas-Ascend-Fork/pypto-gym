@@ -114,6 +114,7 @@ Choose the current workflow from [SKILL.md](../SKILL.md), then consult the match
 | Find, contribute or review performance knowledge | Browse the [card index in Chinese](knowledge-cards/index.md) or [card retrieval and relationships](knowledge-cards/KERNEL_INTEGRATION.md#query-and-relate-performance-cards). Contributors and agents share the [contribution workflow](knowledge-cards/CONTRIBUTING.md#contribute-a-card) and [independent review workflow](knowledge-cards/REVIEW.md#review-a-card). |
 | Maintaining example coverage and VF assignments | [Coverage contract](tooling/example-coverage.md), consumed by `check.py coverage` |
 | External profiler collection (`msprof`, `msprof op` / `msopprof`) | [Performance collection](tooling/performance-collection.md), `python scripts/perf_collect.py` |
+| General CANN mechanisms, API contracts or failure experience | Optional `cannbot-knowledge` CLI source, provisioned by the plugin installer, on explicit user request: [external knowledge](tooling/external-knowledge.md) |
 | Profiler CSV and per-core field meanings | [Performance fields](tooling/performance-fields.md) |
 
 This skill bundles its knowledge, tools and examples. Framework source and the installed runtime remain external; no simulator is included.

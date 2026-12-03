@@ -18,12 +18,14 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 import shutil
 import stat
 import sys
 import tempfile
+import unicodedata
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -84,6 +86,9 @@ END = f"<!-- cannbot:{PLUGIN}:end -->"
 OLD_MARKER = "<!-- cannbot:pypto-pro-router:1 -->"
 IGNORED = {"__pycache__", ".pytest_cache", "node_modules", ".DS_Store"}
 TOOLS = ("opencode", "claude", "trae", "cursor", "copilot", "codearts")
+# External knowledge is an optional add-on, installed only on explicit request.
+KNOWLEDGE_ENV = "CANNBOT_KNOWLEDGE"
+KNOWLEDGE_CONFIG = ".cannbot/knowledge.env"
 
 
 class InstallError(Exception):
@@ -590,6 +595,66 @@ class _InstallTransaction:
         return errors
 
 
+class ProgressBar:
+    """Character progress bar; plain step lines when stderr is not a terminal."""
+
+    def __init__(self, stream=None, width=24):
+        self.stream = stream or sys.stderr
+        self.width = width
+        self.interactive = self.stream.isatty()
+        self.total = 1.0
+        self.done = 0.0
+        self.counter = 0
+        self.drawn = False
+
+    @staticmethod
+    def _display_width(text):
+        return sum(
+            2 if unicodedata.east_asian_width(char) in {"W", "F"} else 1
+            for char in text
+        )
+
+    @classmethod
+    def _fit(cls, text, limit):
+        """Truncate and pad by terminal columns, not Python characters."""
+        kept = []
+        width = 0
+        for char in text:
+            step = 2 if unicodedata.east_asian_width(char) in {"W", "F"} else 1
+            if width + step > limit - 1:
+                kept.append("…")
+                width += 1
+                break
+            kept.append(char)
+            width += step
+        return "".join(kept) + " " * max(0, limit - width)
+
+    def plan(self, total):
+        self.total = float(max(total, 1))
+
+    def step(self, message, weight=1):
+        self.done = min(self.total, self.done + weight)
+        self.counter += 1
+        if not self.interactive:
+            print(f"  [{self.counter:02d}] {message}", file=self.stream, flush=True)
+            return
+        fraction = self.done / self.total
+        filled = int(round(fraction * self.width))
+        bar = "█" * filled + "░" * (self.width - filled)
+        line = f"\r{self._fit(message, 42)}[{bar}] {int(fraction * 100):3d}%"
+        self.stream.write(line)
+        self.stream.flush()
+        self.drawn = True
+
+    def finish(self):
+        if not self.interactive:
+            return
+        self.done = self.total
+        self.step("完成", 0)
+        self.stream.write("\n")
+        self.stream.flush()
+
+
 def install(project, *, tool="opencode", global_level=False):
     project = filesystem_path(Path(project).absolute())
     if global_level and is_link(project):
@@ -807,7 +872,143 @@ def install(project, *, tool="opencode", global_level=False):
     }
 
 
-def main():
+def provision_knowledge(project, tool, progress=None):
+    """Prepare the optional cannbot-knowledge consumer for this project.
+
+    Provisioning is owned by the installer, not by the installed Skills: the
+    dependency checkout, its runtime, Skill links, project config and index are
+    prepared once here. A failure stays non-blocking and the caller reports the
+    pending state; the kernel Skill only reads the resulting project config.
+    """
+    script = Path(__file__).resolve().parent / "install_knowledge.py"
+    if not script.is_file():
+        return None
+    try:
+        spec = importlib.util.spec_from_file_location(
+            "pypto_pro_install_knowledge", script
+        )
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module.provision(project, tool=tool, progress=progress)
+    except Exception as exc:  # provisioning must never fail the installation
+        return {"status": "pending", "reason": f"knowledge provisioning failed: {exc}"}
+
+
+def knowledge_enabled():
+    """The external knowledge base is an opt-in add-on."""
+    return os.environ.get(KNOWLEDGE_ENV) == "1"
+
+
+def knowledge_installed(project):
+    project = filesystem_path(Path(project))
+    if (project / KNOWLEDGE_CONFIG).is_file():
+        return True
+    return any(project.glob(".cannbot/dependencies/*/cannbot-knowledge"))
+
+
+def knowledge_state(project, tool, progress=None):
+    """Provision the external knowledge base only when explicitly requested."""
+    if tool == "codearts":
+        return {"status": "unsupported", "reason": "外挂知识库暂不支持 CodeArts"}
+    if knowledge_enabled():
+        result = provision_knowledge(project, tool, progress=progress)
+        return result if result is not None else {
+            "status": "pending",
+            "reason": "install_knowledge.py is missing",
+        }
+    installed = knowledge_installed(project)
+    return {
+        "status": "installed" if installed else "optional",
+        "installed": installed,
+        "enabled": False,
+        "cost": {
+            "disk_mb": 440,
+            "first_install_seconds": 60,
+            "warm_install_seconds": 5,
+            "full_index_mb": 617,
+            "full_with_resources_mb": 3300,
+        },
+        "enable": f"{KNOWLEDGE_ENV}=1 bash <plugin>/init.sh project {tool}",
+    }
+
+
+KNOWLEDGE_USAGE = "使用方法：告诉 Agent「使用外挂知识库调优」即可。"
+
+KNOWLEDGE_BRIEF = f"""\
+  体积：约 440MB；耗时：首次安装约 60 秒，之后每次安装约 5 秒
+  收益：使用外挂知识库有一定几率帮助提升性能，但检索会占用时间、影响调优效率
+  建议：如果要安装，一定要调优遇到瓶颈的时候再启用
+{KNOWLEDGE_USAGE}
+"""
+
+KNOWLEDGE_NOTICE = (
+    "外挂知识库 cannbot-knowledge 是可选项，本次未安装。\n" + KNOWLEDGE_BRIEF
+)
+
+KNOWLEDGE_PROFILES = ("none", "install")
+
+# Everything the user needs to decide is printed before the two options.
+KNOWLEDGE_MENU = f"""\
+外挂知识库 cannbot-knowledge（可选，默认不安装）
+{KNOWLEDGE_BRIEF}  0) 不安装
+  1) 安装
+输入编号 [0-1]，回车默认 0：\
+"""
+
+
+def apply_knowledge_profile(profile):
+    """Translate the startup choice into the environment the provisioner reads."""
+    os.environ.pop("CANNBOT_KNOWLEDGE_FULL", None)
+    os.environ.pop("CANNBOT_KNOWLEDGE_RESOURCES", None)
+    os.environ[KNOWLEDGE_ENV] = "1" if profile == "install" else "0"
+
+
+def knowledge_profile_from_env():
+    """An explicit environment choice wins over the startup menu."""
+    if os.environ.get(KNOWLEDGE_ENV) != "1":
+        return None
+    return "install"
+
+
+def prompt_knowledge_profile(installed):
+    """Ask at startup; non-interactive runs keep the safe default."""
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        return None
+    print(KNOWLEDGE_MENU, end="")
+    if installed:
+        print("（检测到已安装：选择 0 保持现状，1 重新安装）")
+        print("输入编号 [0-1]，回车默认 0：", end="")
+    choices = {"0": "none", "1": "install"}
+    for _ in range(3):
+        try:
+            answer = input().strip()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            return "none"
+        if not answer:
+            return "none"
+        if answer in choices:
+            return choices[answer]
+        print("无效输入，请输入 0 或 1。")
+    return "none"
+
+
+def resolve_knowledge_profile(explicit, project):
+    """CLI choice wins, then environment, then the startup menu."""
+    if explicit is not None:
+        apply_knowledge_profile(explicit)
+        return explicit
+    profile = knowledge_profile_from_env()
+    if profile is not None:
+        # The environment already expresses the exact card/resource combination.
+        return profile
+    profile = prompt_knowledge_profile(knowledge_installed(project))
+    if profile is not None:
+        apply_knowledge_profile(profile)
+    return profile
+
+
+def build_parser():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "level", nargs="?", choices=("project", "global"), default="project"
@@ -819,18 +1020,96 @@ def main():
         type=Path,
         help="project directory; in global mode an explicit config directory",
     )
+    parser.add_argument(
+        "--knowledge",
+        choices=KNOWLEDGE_PROFILES,
+        default=None,
+        help="external knowledge profile; ask at startup when omitted",
+    )
+    return parser
+
+
+def install_target(args):
+    if args.install_path:
+        return args.install_path
+    if args.level == "global":
+        return config_directory(Path.cwd(), args.tool, True)
+    return Path.cwd()
+
+
+def announce_knowledge(knowledge):
+    status = knowledge.get("status")
+    if knowledge.get("update_warning"):
+        print(f"knowledge: 继续使用已有版本：{knowledge['update_warning']}", file=sys.stderr)
+    if status == "unsupported":
+        print(knowledge["reason"], file=sys.stderr)
+        return
+    if status == "ready":
+        print(
+            f"knowledge: ready ({knowledge['cards']} cards) at {knowledge['root']}",
+            file=sys.stderr,
+        )
+        return
+    if status == "installed":
+        print(
+            "knowledge: installed (kept as is; choose an install option to update)",
+            file=sys.stderr,
+        )
+        if not (sys.stdin.isatty() and sys.stdout.isatty()):
+            print(KNOWLEDGE_USAGE, file=sys.stderr)
+        return
+    if status == "optional":
+        if sys.stdin.isatty() and sys.stdout.isatty():
+            print("knowledge: optional (未安装)", file=sys.stderr)
+        else:
+            print(KNOWLEDGE_NOTICE, file=sys.stderr)
+        return
+    print(f"knowledge: pending: {knowledge.get('reason')}", file=sys.stderr)
+    if knowledge.get("repair"):
+        print(f"  repair: {knowledge['repair']}", file=sys.stderr)
+
+
+def report_knowledge(project, tool, provisioning, bar, report, result):
+    if provisioning:
+        print("安装外挂知识库 …", file=sys.stderr, flush=True)
+    knowledge = knowledge_state(
+        project, tool, progress=report if provisioning else None
+    )
+    if provisioning and knowledge.get("status") == "ready":
+        bar.finish()
+    result["knowledge"] = knowledge
+    announce_knowledge(knowledge)
+
+
+def main():
+    parser = build_parser()
     args = parser.parse_args()
     if sys.version_info < (3, 10):
         parser.exit(1, "Python 3.10+ is required\n")
-    project = args.install_path or (
-        config_directory(Path.cwd(), args.tool, True)
-        if args.level == "global"
-        else Path.cwd()
-    )
+    project = install_target(args)
+    # Ask before installing so the choice (and its cost) comes first.
+    supports_knowledge = args.level != "global" and args.tool != "codearts"
+    if supports_knowledge:
+        resolve_knowledge_profile(args.knowledge, project)
+
+    bar = ProgressBar()
+    provisioning = supports_knowledge and knowledge_enabled()
+    if provisioning:
+        bar.plan(100)
+
+    def report(message, weight=1):
+        bar.step(message, weight)
+
+    print("开始安装 pypto-pro-op-orchestrator …", file=sys.stderr, flush=True)
     try:
         result = install(project, tool=args.tool, global_level=args.level == "global")
     except (InstallError, OSError, ValueError) as exc:
         parser.exit(1, f"installation failed: {exc}\n")
+    # Dependencies belong to a project; a global config directory has no
+    # project-local ``.cannbot`` contract to write.
+    if args.level != "global":
+        report_knowledge(project, args.tool, provisioning, bar, report, result)
+    print("安装完成。", file=sys.stderr, flush=True)
     print(json.dumps(result, ensure_ascii=False, indent=2))
 
 

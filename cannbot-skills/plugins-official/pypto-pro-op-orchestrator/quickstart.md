@@ -74,6 +74,14 @@ python .opencode/skills/pypto-pro-kernel/scripts/check.py links
 
 JSONC 注释、格式和已有选项保留。若同时有 `opencode.json` 和 `opencode.jsonc`，先合并所需设置，备份移走其中一个。已有其他默认 agent 时保留原选择，用下文的 `--agent` 启动本入口。
 
+### 外挂知识库（可选）
+
+`cannbot-knowledge` 是可选扩展，安装器默认不安装。运行 `init.sh` 时按提示选择安装；非交互环境可传 `--knowledge install` 或设置 `CANNBOT_KNOWLEDGE=1`。安装细节与体积以安装器输出为准。
+
+启用后，对 Agent 说「使用外挂知识库调优」即可。该能力只在用户显式要求时使用，默认关闭，不会自动读取参考资料；检索与读卡会增加上下文和耗时，建议在调优遇到瓶颈时再启用，不必每轮都查。
+
+查询边界与缺失处理见 `pypto-pro-kernel` 的 [external knowledge](../../ops/pypto-pro-kernel/references/tooling/external-knowledge.md)。
+
 ## 二、快速上手
 
 ### 启动
