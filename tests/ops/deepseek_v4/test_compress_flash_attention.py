@@ -389,13 +389,8 @@ class IfaFlashTorchInputs:
 def ifa_flash_torch(inputs: IfaFlashTorchInputs):
     """
     Args:
-        inputs.q: Query [batch_size * s1, num_head, head_size]
-        k: Key cache [num_blocks, block_size, kv_head_num, head_size]
-        v: Value cache [num_blocks, block_size, kv_head_num, head_size]
-         inputs.cmp_block_table: Block mapping for compress cache
-            [batch_size, max_num_blocks_per_query]
-        start_pos: Actual start position [batch_size], satisify start_pos + s1 = original actual seq
-        out: Output [batch_size * s1, num_head, head_size]
+        inputs: IfaFlashTorchInputs 封装对象，包含 q、cmp_kv、cmp_block_table、
+            seqused_kv、sinks、output_flash 等输入与输出缓冲区张量。
     """
     fp32 = torch.float32
     device = inputs.q.device
@@ -428,7 +423,7 @@ def ifa_flash_torch(inputs: IfaFlashTorchInputs):
                     scale=scale, dtype=dtype, win=win, ori_kv=inputs.ori_kv,
                     ori_block_table=inputs.ori_block_table, sinks=inputs.sinks,
                     output_flash=inputs.output_flash, is_new_sink=inputs.is_new_sink))
-    return output_flash
+    return inputs.output_flash
 
 
 def _golden_no_flash(q, cmp_kv, sinks, cmp_block_table, seqused_kv, output_flash, cmp_ratio, is_new_sink,
