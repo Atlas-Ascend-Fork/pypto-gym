@@ -124,8 +124,8 @@ out = mega_recurrent_kda_wrapper(
 - `S`、`H`、`N` 与 `B` 都是运行时量，同一个 kernel 定义服务全部形状；只有 `MTile`
   （32 / 64 / 128）随 `B·S` 在三档编译期特化间选择，换档会触发一次重编译（见 `DESIGN.md` 第 1 节）。
 - 全部张量需同设备且连续；`conv_state` 与 `recurrent_state` 必须由调用方提供可写张量。
-- 状态写回使用 `pl.store(..., l2_cache_ctl=4)` 绕过 L2（端到端约快 4%）。该接口要求
-  `pypto_pro.language.store` 带 `l2_cache_ctl` 参数（已在 pypto 0.3.0 的含参构建上验证）。
+- 状态写回使用 `pl.store(..., l2_cache_mode=pl.TStoreL2Hint.NotAllocClean)` 绕过 L2（端到端约
+  快 4%）。
 - 核数不在签名内；支持的 AIC 配额固定为 **8 / 16 / 24 / 28 / 32**，默认取设备上可用的
   最大配额（由 `pypto_pro.runtime.platform.get_platform_info().core_num` 读取：Ascend 950 有多种型号，28 核 SKU 默认 28，32 核及以上设备默认 32）。可用 `MEGA_KDA_CUBE_CORES` 在支持集合内
   覆盖，其它值在 host 侧报 `ValueError`；AIV 数恒为其 2 倍。

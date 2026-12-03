@@ -275,7 +275,6 @@ pass2 已死，地址相接但不冲突）。L1 ≈512 KiB 用来常驻 A 面板
 | 跨核事件 | `set_cross_core` / `wait_cross_core` | 按 event_id 的计数信号量；`W ≤ 2` 用 8 个 id（qkv 就绪、decay 就绪、两组 gated 完成各 2 个），一次调用内不重用 |
 | 输出累加 | `pl.AtomicType.AtomicAdd` | 仅单波路径：cube2 下半 K 与上半 K 并发写同一 `out_pad`；分波路径整 K 一次写出 |
 | 编译期形状 | `@pl.jit(tiling_key=_MegaTilingKey)` | `MTile` 三档，小 batch 不再按 128 行空算 |
-| 启动参数 | `pypto.options(pass_options={"enable_slice": False})` | 关闭 slice 变换，保持手写的段结构 |
 | 核数 | 支持 8 / 16 / 24 / 28 / 32；默认设备可用最大值；`MEGA_KDA_CUBE_CORES` 在集合内覆盖（其它值报错） | 核数不进公开签名 |
 
 ## 5 流水设计
@@ -343,9 +342,9 @@ MTE3 `4 + (w-1) % 2` 与 `6 + (w-1) % 2`，用**整 K 一次写出**上一波行
   直到两拍后该槽被 t+1 复用前才需完成。这是本算子相对「单 `snap` 当拍写回」避免写回串行的结构来源。
   这段写回是纯流式流量，瓶颈在设备 HBM 写带宽而非 UB 字节带宽：减少一份 `snap` 写回、
   改用融合乘加这类指令级精简都不改变带宽需求，而增加第 3 槽也放不下（3×64 KiB 状态 +
-  conv scratch 已接近 256 KiB UB）。L2 侧原先不可调，现已用 `pl.store(..., l2_cache_ctl=4)`
-  让写回绕过 L2、保留已有行的 Clean 状态（需要支持该参数的 PyPTO 构建，见 `README.md` 约束）；
-  cannbot-dsl 参考实现同样在 `mb >= 4` 时取 `4`。
+  conv scratch 已接近 256 KiB UB）。L2 侧原先不可调，现已用
+  `pl.store(..., l2_cache_mode=pl.TStoreL2Hint.NotAllocClean)` 让写回绕过 L2、保留已有行的
+  Clean 状态；cannbot-dsl 参考实现同样在 `mb >= 4` 时使用 NotAllocClean。
 - **槽位索引预取**：token `t` 的 VF 执行期间取 `t+1` 的 `ssm_state_indices`，消除每 token
   一次串行全局内存标量读。
 

@@ -12,7 +12,7 @@
 | 项目     | 取值                                                                                                            |
 | :------- | :-------------------------------------------------------------------------------------------------------------- |
 | 硬件平台 | Ascend 950DT（`soc_version = 'DAV_3510'`），cube 32 核 / vector 64 核                                         |
-| 软件环境 | CANN 9.2.0（stable）、PyPTO-Pro（pypto 0.3.0 的含 `l2_cache_ctl` 构建）、torch_npu 2.12.0 |
+| 软件环境 | CANN 9.2.0（stable）、PyPTO-Pro（pypto 0.3.0，状态写回 L2 提示 `TStoreL2Hint::NotAllocClean`）、torch_npu 2.12.0 |
 | 默认配额 | 支持 8 / 16 / 24 / 28 / 32 AIC；默认取设备可用最大值（950DT 为 32 AIC / 64 AIV，AIV = 2 × AIC）           |
 | 输入构造 | `tests/assets/mega_recurrent_kda_golden_cpu.py` 的 `make_cpu_arguments`，每用例固定 seed（`731 + batch`） |
 

@@ -782,18 +782,20 @@ def _vector_kda_recur(
             # The write-back is pure streaming traffic (64 KiB per token per work
             # item, 1.6 GB for the largest case) and must not evict the weights
             # and activation panels that the Cube phases reuse, hence
-            # ``l2_cache_ctl=4``: bypass L2, keep existing lines Clean.  Measured
-            # (128,24): -3.9% end to end against the default policy; the same
-            # policy is what the cannbot-dsl reference implementation uses for
+            # ``l2_cache_mode=NotAllocClean``: bypass L2, keep existing lines Clean.
+            # Measured (128,24): -3.9% end to end against the default policy; the
+            # same policy is what the cannbot-dsl reference implementation uses for
             # ``mb >= 4``.
             if t > 0:
                 pl.store(recurrent_state, c_snap[prev_buf],
-                         [prev_idx * st_stride + h * _D, 0], l2_cache_ctl=4)
+                         [prev_idx * st_stride + h * _D, 0],
+                         l2_cache_mode=pl.TStoreL2Hint.NotAllocClean)
             prev_buf = t % 2
             prev_idx = idx_t
             idx_t = idx_nxt
         pl.store(recurrent_state, c_snap[prev_buf],
-                 [prev_idx * st_stride + h * _D, 0], l2_cache_ctl=4)
+                 [prev_idx * st_stride + h * _D, 0],
+                 l2_cache_mode=pl.TStoreL2Hint.NotAllocClean)
         # ---- RMSNorm + output gate (o stays in UB, no GM round-trip) ----
         _rmsgate_vf(oc, c_gam_t, gate.current(), c_rr.current(), rms_eps)
         obb = c_ob.current()
@@ -1206,7 +1208,7 @@ def _kda_delta_vf(value, ksum, delta, beta: pl.DT_FP32):
 
 
 @pl.vector_function
-def _kda_update_vf(state, snap, key, query, decay, delta, out_o, out_off: pl.DT_INT32):
+def _kda_update_vf(state, snap, key, query, decay, delta, out_o, out_off: pl.DT_INT64):
     """Step 3: state = state*decay + delta[dv]*key, mirrored into ``snap``.
 
     ``snap`` is the async-store source: the GM write of token t reads ``snap``
@@ -1518,16 +1520,15 @@ def mega_recurrent_kda_wrapper(
     # second D2D copy.  Pad rows are sliced off below.
     out_pad = torch.empty((mpad, hidden_size), dtype=torch.bfloat16, device=dev)
 
-    with pypto.options(pass_options={"enable_slice": False}):
-        mega_recurrent_kda_kernel[None, cube, {"MTile": m_tile}](
-            hidden_pad, w["wqkv_t"], w["wa_t"], w["wbeta_t"], w["wgate_t"],
-            w["wb_t"], w["wo_t"], out_pad,
-            qkv, c["proj2"], raw_decay, c["qg"], c["kg"], c["vg"], gated,
-            dt_bias, a_log, float(lower_bound),
-            conv_packed, conv_state, conv_state_indices, conv_num_accepted_tokens,
-            output_norm_weight, ssm_state_indices, num_accepted_tokens,
-            recurrent_state.reshape(-1, _D), float(rms_norm_eps), float(scale),
-            waves)
+    mega_recurrent_kda_kernel[None, cube, {"MTile": m_tile}](
+        hidden_pad, w["wqkv_t"], w["wa_t"], w["wbeta_t"], w["wgate_t"],
+        w["wb_t"], w["wo_t"], out_pad,
+        qkv, c["proj2"], raw_decay, c["qg"], c["kg"], c["vg"], gated,
+        dt_bias, a_log, float(lower_bound),
+        conv_packed, conv_state, conv_state_indices, conv_num_accepted_tokens,
+        output_norm_weight, ssm_state_indices, num_accepted_tokens,
+        recurrent_state.reshape(-1, _D), float(rms_norm_eps), float(scale),
+        waves)
     # ``out_pad`` is freshly allocated per call, so the real rows can be
     # returned as a view: no extra allocation and no D2D copy.
     return out_pad[:rows].view(batch, _S, hidden_size)
