@@ -222,7 +222,7 @@ class RopeTileShapeConfig:
 export TILE_FWK_DEVICE_ID=0
 
 # 运行测试
-cd models/experimental/ops-transformer/mla_prolog_quant_hifp8_v3
+cd tests/ops/experimental/ops_transformer/mla_prolog_quant_hifp8_v3
 python test_mla_prolog_quant_hifp8_v3.py
 ```
 
