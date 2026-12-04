@@ -83,26 +83,28 @@ for each level:
 
 ### Step 1.2：发现日志文件
 
-对每个算子目录，检测 `pypto_sessions/` 下的 attempt 子目录及其中 `root_full.md`：
+对每个算子目录，收集 `pypto_sessions/attempt_*/root_full.{json,md}` 的全部日志：
 
-| 路径 | 说明 | 对应 attempt |
-|------|------|-------------|
-| `pypto_sessions/attempt_01/root_full.md` | 首次运行日志 | attempt_01 |
-| `pypto_sessions/attempt_02/root_full.md` | 第二次运行日志（若存在） | attempt_02 |
+| 路径 | 说明 |
+|------|------|
+| `pypto_sessions/attempt_01/root_full.json` | 首次运行的会话导出 |
+| `pypto_sessions/attempt_02/root_full.json` | 第二次运行的会话导出（若存在） |
 
-只处理存在的 `root_full.md`。无 `pypto_sessions/` 目录或无任何 `attempt_*/` 子目录的算子：跳过该算子，在综合报告中标注"该算子无运行日志（可能为成功跳过或未执行）"。
+同一算子的多次 attempt 是**同一个对话的连续片段**：全部日志合并为一份分析输入，
+不按 attempt 拆分、不逐 attempt 出报告。无 `pypto_sessions/` 或没有任何
+`attempt_*/root_full.*` 的算子跳过，并在综合报告中标注"该算子无运行日志（可能为成功跳过或未执行）"。
 
 ### Step 1.3：汇总待分析清单
 
 向用户展示待分析清单并确认：
 
 ```
-发现 {N} 个算子，共 {M} 份日志文件：
+发现 {N} 个算子，共 {M} 份日志（同一算子的多份 attempt 已合并为 1 份整对话）：
 
-| 等级 | 算子名称 | attempt_01 | attempt_02 |
-|------|----------|----------|----------|
-| level2 | Gemm_GroupNorm_Hardtanh | ✓ | ✓ |
-| level2 | Matmul_Sigmoid_Sum | ✓ | - |
+| 等级 | 算子名称 | 日志份数 | 分析单元 |
+|------|----------|---------|----------|
+| level2 | Gemm_GroupNorm_Hardtanh | 2 | 1 份整对话 |
+| level2 | Matmul_Sigmoid_Sum | 1 | 1 份整对话 |
 | ...
 
 是否继续分析？(yes/no)
@@ -120,17 +122,17 @@ mkdir -p {report_path}/fracture-points
 
 ### Step 2.2：对每份日志执行断裂点检测
 
-对清单中的每份日志文件，使用 task subagent 加载断裂点检测器 skill 进行分析。多份日志相互独立，**可并行启动多个 task subagent** 以加速批量分析。
+按**算子**（不是按 attempt）使用 task subagent 加载断裂点检测器 skill 进行分析：同一算子存在多次 attempt 时，其日志作为同一个对话的连续片段合并分析。不同算子相互独立，**可并行启动多个 task subagent** 以加速批量分析。
 
 **subagent 指令要点**：
 
-- 加载 `pypto-fracture-point-detector` skill，严格遵循其方法论分析日志文件
-- 输出单算子报告到 `{report_path}/fracture-points/{level}_{OpName}_attempt_{N}.md`
+- 加载 `pypto-fracture-point-detector` skill，严格遵循其方法论分析该算子的全部日志（整个对话）
+- 输出单算子报告到 `{report_path}/fracture-points/{level}_{OpName}_fracture.md`（**每算子一份，文件名不含 attempt**）
 
 **每个 subagent 的要求**：
 
-- 报告包含：摘要、环境信息、优先修复列表、Session级断裂点、实体级断裂点详情
-- 每个断裂点必须包含：聚合分类（Type-1/Type-2/Type-3）和分类依据
+- 报告包含：摘要（含按归属 agent 分布）、环境信息、优先修复列表（含归属 agent 列）、Session级断裂点、实体级断裂点详情
+- 每个断裂点必须包含：归属 agent（主 agent / subagent_NN，规则见检测器 `references/agent-attribution.md`）、聚合分类（Type-1/Type-2/Type-3）和分类依据
 - 所有证据片段必须引用日志原文，禁止编造
 - 完成后返回简要摘要（算子名、断裂点数量、关键发现）
 
@@ -157,7 +159,7 @@ mkdir -p {report_path}/fracture-points
 
 ### Step 3.1：读取全部单算子报告
 
-读取 `{report_path}/fracture-points/` 下所有刚生成的 `*_attempt*.md` 报告，提取：
+读取 `{report_path}/fracture-points/` 下所有刚生成的单算子报告（`*_fracture.md`；兼容旧的 `*_attempt*.md`），提取：
 - 每个报告的元数据（算子名、等级、尝试、断裂点数量、优先级分布）
 - 每个断裂点的详细信息（类型、优先级、根因归属、实体、描述、证据、聚合分类、分类依据）
 
@@ -190,7 +192,7 @@ mkdir -p {report_path}/fracture-points
 |--------|------|
 | 总算子数 / 总报告数 | 按 level 分别统计 |
 | 算子开发结果分布 | pypto_failed / successfully_completed / verify_failed 等的数量和列表 |
-| 每报告平均断裂点数 | 按 level 和 attempt 分别统计 |
+| 每报告平均断裂点数 | 按 level 统计（每算子一份整对话报告） |
 | 断裂点严重度分布 | 致命/高/中的数量和占比 |
 | 根因归属分布 | 框架/文档/两者/模型能力 的数量和占比 |
 | 断裂点类型排行 | Top 10 断裂点类型及其影响范围 |
@@ -251,8 +253,7 @@ mkdir -p {report_path}/fracture-points
 {report_path}/fracture-points/
 ├── README.md                              # 报告索引与快速概览
 ├── benchmark_fracture_report.md           # 全局综合报告（主产物）
-├── {level}_{OpName}_attempt_01.md           # 单算子报告 × N
-├── {level}_{OpName}_attempt_02.md
+├── {level}_{OpName}_fracture.md             # 单算子整对话报告 × N
 └── ...
 ```
 

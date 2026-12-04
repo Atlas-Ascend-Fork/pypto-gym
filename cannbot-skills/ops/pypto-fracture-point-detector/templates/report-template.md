@@ -1,5 +1,14 @@
 # 断裂点识别报告
 
+<!-- 分析单元 = 整个对话（root session + 全部子 agent 会话），不按 attempt 切分、不把子 agent 当独立对话。
+     标题 = 现象本身（简明准确，不加 [Bug-Report|缺陷反馈]: 之类前缀）；
+     断裂点域 = 框架 / 工作流 / 其他（本工具的目标，主维度）；类别（分档）= 缺陷 / 缺失 / 偶发（处置，次维度）；
+     每条必须有五段证据链（触发 → 根因行为 → 行为片段 → 验证 → 产物）；Issue 仅对"缺陷"给链接，
+     缺失给通用需求文案，偶发不给。规则见 references/evidence-chain.md。
+     每条断裂点必须填写「归属 agent」：主 agent = 调度/编排责任（task 派发与返回、子 agent 中断后的恢复、
+     用户介入恢复、主 agent 亲自执行的任务）；子 agent = 该断裂点首个信号所在、且修复对象落在其执行片段内。
+     详细规则见 references/agent-attribution.md。 -->
+
 <!-- 聚合分类（Type-1/2/3）判定定义 —— 填每个断裂点的 {aggregate_type} 时必须严格使用以下口径，禁止自创分类标准（如"直接阻断/效率损失/信息缺失"）：
 | 分类 | 定义 | 典型例子 |
 |------|------|----------|
@@ -29,6 +38,19 @@
   - Bug Report: {bug_count} 个
   - Documentation: {doc_issue_count} 个
   - Requirement: {feature_count} 个
+- **按断裂点域分布**（本工具的目标）:
+  - 框架: {framework_domain_count} 个（{framework_domain_fps}）
+  - 工作流: {workflow_domain_count} 个（{workflow_domain_fps}）
+  - 其他: {other_domain_count} 个（{other_domain_fps}）
+- **按类别分布**（分档）:
+  - 缺陷: {defect_count} 个
+  - 缺失: {gap_count} 个
+  - 偶发: {anomaly_count} 个
+- **按归属 agent 分布**:
+  - 主 agent: {main_agent_count} 个（{main_agent_fp_ids}）
+  - 子 agent: {subagent_count} 个（{subagent_breakdown}，如 subagent_01 ×2、subagent_17 ×2）
+- **域/分档口径**: 先定域（框架/工作流/其他：这条该归哪个框架去改），再定分档（缺陷/缺失/偶发：要不要提单）；框架断裂点只能记"缺陷"，工作流断裂点默认"缺失"、承载物违约时记"缺陷"
+- **归属口径**: 分析单元为整个对话（主 agent + 全部子 agent）；调度/中断恢复/用户介入类归主 agent，其余归首个信号所在的子 agent
 - **作弊检查结论**: {无嫌疑 / 疑似 / 确认}
 
 ## 2. 环境信息
@@ -52,9 +74,12 @@
 
 ## 4. 优先修复列表
 
-| 优先级 | 编号 | 类型 | 实体 | 对应阶段 | 解决/绕过耗时 | Issue 类型 | 置信度 |
-|--------|------|------|------|---------|--------------|------------|--------|
-| {priority} | {fp_id} | {fp_type} | {entity} | {stage} | {resolution_duration} | {issue_type} | {confidence} |
+| 优先级 | 编号 | 标题 | 域 | 类别 | 实体 | 对应阶段 | 解决/绕过耗时 | Issue | 置信度 | 归属 agent |
+|--------|------|------|----|------|------|---------|--------------|-------|--------|------------|
+| {priority} | {fp_id} | {title} | {domain} | {category} | {entity} | {stage} | {resolution_duration} | {issue_badge} | {confidence} | {owning_agent} |
+
+<!-- 标题列：现象本身，不带 Issue 前缀；域列：框架 / 工作流 / 其他；类别列：缺陷 / 缺失 / 偶发；
+     Issue 列：缺陷 → Bug Report（有链接则给链接）；缺失 → Requirement/Documentation；偶发 → 不提单 -->
 
 <!-- 按优先级排序：致命 > 高 > 中，同优先级内按置信度排序：高 > 中 -->
 
@@ -70,21 +95,45 @@
 - **发生时间**: {occurrence_time}
 - **对应阶段**: {stage}
 - **解决/绕过耗时**: {resolution_duration}
-- **Issue 类型**: {issue_type}
-- **建议 Issue 标题**: `{issue_title}`
 - **置信度**: {confidence}
+- **归属 agent**: {owning_agent}
+- **归属依据**: {owning_agent_reason}
 - **聚合分类**: {aggregate_type}
 - **分类依据**: {aggregate_reason}
+
+#### 标题
+
+{title}
+
+#### 断裂点域
+
+{domain}
+
+#### 类别（分档）
+
+{category}
 
 #### 问题描述
 
 {description}
 
-#### 证据片段
+#### 证据链
 
-```
-{evidence}
-```
+1. **触发**: `{trigger_locator}` 「{trigger_quote}」 —— 关键词 `{keyword}`
+2. **根因行为**: {root_cause_behavior}
+3. **行为片段**: `{behavior_locator}` 「{behavior_quote}」
+4. **验证**: `{verify_locator}` {verify_method} → {verify_result}
+5. **产物**: `{artifact_path}`（{artifact_evidence}）
+
+#### 最小复现
+
+<!-- 缺陷类必填（框架断裂点强制）：脚本路径或可执行核查命令序列；未取得写"未取得，卡在 X" -->
+{minimal_repro}
+
+#### Issue 建议
+
+<!-- 偶发/模型能力：写"不提单"；缺失：通用需求文案；缺陷：Bug Report（可附正式提单链接） -->
+{issue_advice}
 
 #### 优化建议
 
@@ -103,19 +152,45 @@
 - **Issue 类型**: {issue_type}
 - **建议 Issue 标题**: `{issue_title}`
 - **置信度**: {confidence}
+- **归属 agent**: {owning_agent}
+- **归属依据**: {owning_agent_reason}
 - **可能关联**: {related_fps}
 - **聚合分类**: {aggregate_type}
 - **分类依据**: {aggregate_reason}
+
+#### 标题
+
+{title}
+
+#### 断裂点域
+
+{domain}
+
+#### 类别（分档）
+
+{category}
 
 #### 问题描述
 
 {description}
 
-#### 证据片段
+#### 证据链
 
-```
-{evidence}
-```
+1. **触发**: `{trigger_locator}` 「{trigger_quote}」 —— 关键词 `{keyword}`
+2. **根因行为**: {root_cause_behavior}
+3. **行为片段**: `{behavior_locator}` 「{behavior_quote}」
+4. **验证**: `{verify_locator}` {verify_method} → {verify_result}
+5. **产物**: `{artifact_path}`（{artifact_evidence}）
+
+#### 最小复现
+
+<!-- 缺陷类必填（框架断裂点强制）：脚本路径或可执行核查命令序列；未取得写"未取得，卡在 X" -->
+{minimal_repro}
+
+#### Issue 建议
+
+<!-- 偶发/模型能力：写"不提单"；缺失：通用需求文案；缺陷：Bug Report（可附正式提单链接） -->
+{issue_advice}
 
 #### 复现步骤
 

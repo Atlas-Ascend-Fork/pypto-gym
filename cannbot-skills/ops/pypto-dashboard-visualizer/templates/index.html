@@ -1,0 +1,495 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<!--
+Copyright (c) 2025-2026 Huawei Technologies Co., Ltd.
+This program is free software, you can redistribute it and/or modify it under the terms and conditions of
+CANN Open Software License Agreement Version 2.0 (the "License").
+Please refer to the License for details. You may not use this file except in compliance with the License.
+THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
+INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
+See LICENSE in the root of the software repository for the full text of the License.
+-----------------------------------------------------------------------------------------------------------
+-->
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate">
+<meta http-equiv="Pragma" content="no-cache">
+<title>PyPTO Benchmark 综合看板</title>
+<style>
+:root{
+  --bg:#0d1117; --panel:#161b22; --panel2:#1c2230; --border:#2b3242;
+  --text:#e6edf3; --muted:#8b949e; --accent:#58a6ff; --accent2:#7ee787;
+  --red:#f85149; --orange:#d29922; --purple:#bc8cff; --cyan:#39c5cf;
+  --green:#3fb950; --yellow:#d29922; --pink:#f778ba;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--text);font-family:-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,"PingFang SC","Microsoft YaHei",sans-serif;font-size:14px;line-height:1.55}
+a{color:var(--accent);text-decoration:none}
+a:hover{text-decoration:underline}
+.header{padding:24px 28px;border-bottom:1px solid var(--border);background:linear-gradient(180deg,#0f1520,#0d1117)}
+.header-top{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.header h1{font-size:24px;font-weight:700;letter-spacing:.3px}
+.header .sub{color:var(--muted);margin-top:6px;font-size:13px}
+.back-home{display:inline-block;padding:7px 14px;border-radius:8px;border:1px solid var(--border);background:var(--panel2);color:var(--text);font-size:13px;font-weight:600;cursor:pointer;white-space:nowrap;text-decoration:none}
+.back-home:hover{color:var(--accent);border-color:var(--accent);text-decoration:none}
+.header-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.theme-toggle{display:inline-flex;align-items:center;gap:6px;padding:7px 14px;border-radius:8px;border:1px solid var(--border);background:var(--panel2);color:var(--text);font-size:13px;font-weight:600;cursor:pointer;white-space:nowrap;font-family:inherit;line-height:1.4}
+.theme-toggle:hover{color:var(--accent);border-color:var(--accent)}
+.theme-toggle:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.wrap{max-width:1500px;margin:0 auto;padding:24px 28px 80px}
+section{margin-top:28px}
+.sec-title{font-size:17px;font-weight:700;margin-bottom:14px;display:flex;align-items:center;gap:10px}
+.sec-title .en{color:var(--muted);font-weight:400;font-size:12px;letter-spacing:.5px}
+.stat-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}
+.stat{background:var(--panel2);border:1px solid var(--border);border-radius:10px;padding:16px}
+.stat .lb{font-size:12px;color:var(--muted)}
+.stat .vl{font-size:22px;font-weight:800;margin-top:6px;font-variant-numeric:tabular-nums}
+.stat .vl.sm{font-size:16px}
+.stat .vl.green{color:var(--green)}
+.stat .vl.red{color:var(--red)}
+.stat .vl.cyan{color:var(--cyan)}
+.stat .vl.purple{color:var(--purple)}
+.op-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(430px,1fr));gap:16px}
+.card{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:18px 20px;display:flex;flex-direction:column;gap:10px;transition:border-color .15s}
+.card:hover{border-color:var(--accent)}
+.card .top{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.card .op-name{font-size:16px;font-weight:700}
+.card .op-name .mono{font-family:"SF Mono",Consolas,monospace}
+.card .case{color:var(--muted);font-size:12px;margin-top:2px}
+.badges{display:flex;gap:6px;flex-wrap:wrap}
+.badge{padding:2px 9px;border-radius:20px;font-size:11px;font-weight:600;border:1px solid var(--border);background:var(--panel2)}
+.badge.ok{color:var(--green);border-color:#1f6f3b;background:#12261a}
+.badge.fail{color:var(--red);border-color:#7d2e2a;background:#2a1215}
+.badge.warn{color:var(--yellow);border-color:#6b5410;background:#241d0a}
+.badge.info{color:var(--cyan);border-color:#11545c;background:#0d2226}
+.badge.purple{color:var(--purple);border-color:#5a3d7d;background:#211536}
+.kv-grid{display:grid;grid-template-columns:1fr 1fr;gap:4px 18px}
+.kv{display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-bottom:1px dashed #232b38;font-size:13px}
+.kv:last-child{border-bottom:none}
+.kv .k{color:var(--muted);white-space:nowrap;flex-shrink:0}
+.kv .v{text-align:right;word-break:break-all}
+.kv .v.mono{font-family:"SF Mono",Consolas,monospace;font-size:12px}
+.perf-note{font-size:12px;color:var(--muted);padding:8px 10px;border-radius:8px;background:#10151d;border:1px dashed #2b3242}
+.perf-note b{color:var(--text)}
+.perf-note .ok{color:var(--green)}
+.perf-note .bad{color:var(--red)}
+.card .go{margin-top:auto;text-align:right}
+.card .go a{display:inline-block;font-size:13px;font-weight:600;padding:7px 14px;border-radius:8px;border:1px solid var(--accent);color:var(--accent)}
+.card .go a:hover{background:#1f3a5f;text-decoration:none}
+.report-links{display:flex;gap:8px;flex-wrap:wrap}
+.report-links a{display:inline-block;font-size:12px;font-weight:600;padding:6px 12px;border-radius:8px;border:1px solid var(--border);background:var(--panel2);color:var(--cyan)}
+.report-links a:hover{border-color:var(--cyan);text-decoration:none}
+table{width:100%;border-collapse:collapse;font-size:13px;margin-top:6px}
+th,td{padding:7px 10px;text-align:left;border-bottom:1px solid #232b38}
+th{color:var(--muted);font-weight:600;white-space:nowrap;background:#141a24}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+tr:hover td{background:#1a2130}
+tr.total td{background:#10262b;font-weight:700;border-top:2px solid var(--cyan)}
+.footer{margin-top:40px;padding-top:14px;border-top:1px solid var(--border);color:var(--muted);font-size:12px}
+.hint{color:var(--muted);font-size:12px}
+@media(max-width:900px){.kv-grid{grid-template-columns:1fr}.op-grid{grid-template-columns:1fr}}
+/* ---- markdown report viewer (modal) ---- */
+.md-modal{position:fixed;inset:0;z-index:1000;display:none;align-items:center;justify-content:center;background:rgba(5,8,13,.7);backdrop-filter:blur(2px)}
+.md-modal.open{display:flex}
+.md-modal-panel{width:min(1100px,94vw);height:min(90vh,90%);background:var(--panel);border:1px solid var(--border);border-radius:12px;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 16px 48px rgba(0,0,0,.6)}
+.md-modal-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 18px;border-bottom:1px solid var(--border);background:var(--panel2);flex-shrink:0}
+.md-modal-head .t{font-weight:700;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.md-modal-head .actions{display:flex;gap:8px;align-items:center;flex-shrink:0}
+.md-modal-head .actions a{font-size:12px;color:var(--cyan);border:1px solid var(--border);border-radius:6px;padding:4px 10px}
+.md-modal-head .actions button{background:var(--panel);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:4px 12px;cursor:pointer;font-size:13px}
+.md-modal-head .actions button:hover{background:#273043}
+.md-modal-body{overflow:auto;padding:20px 26px;line-height:1.7;font-size:14px}
+.md-modal-body h1,.md-modal-body h2,.md-modal-body h3,.md-modal-body h4,.md-modal-body h5,.md-modal-body h6{margin:18px 0 10px;line-height:1.35;scroll-margin-top:12px}
+.md-modal-body h1{font-size:22px;border-bottom:1px solid var(--border);padding-bottom:8px}
+.md-modal-body h2{font-size:19px;border-bottom:1px solid #232b38;padding-bottom:6px}
+.md-modal-body h3{font-size:16px}
+.md-modal-body h4{font-size:14px;color:var(--cyan)}
+.md-modal-body p{margin:8px 0}
+.md-modal-body ul,.md-modal-body ol{margin:8px 0;padding-left:22px}
+.md-modal-body li{margin:3px 0}
+.md-modal-body code{background:#0b1017;border:1px solid #232b38;border-radius:4px;padding:1px 5px;font-family:"SF Mono",Consolas,monospace;font-size:12px;color:var(--accent2)}
+.md-modal-body pre{background:#0b1017;border:1px solid #232b38;border-radius:8px;padding:12px 14px;overflow:auto;margin:10px 0;line-height:1.5}
+.md-modal-body pre code{border:none;padding:0;background:none;color:var(--text)}
+.md-modal-body blockquote{border-left:3px solid var(--accent);margin:10px 0;padding:4px 14px;color:var(--muted);background:#141a24;border-radius:0 6px 6px 0}
+.md-modal-body table{border-collapse:collapse;margin:12px 0;font-size:13px;width:100%}
+.md-modal-body th,.md-modal-body td{border:1px solid #2b3242;padding:6px 10px;text-align:left;vertical-align:top}
+.md-modal-body th{background:var(--panel2);color:var(--muted);font-weight:600;white-space:nowrap}
+.md-modal-body tr:nth-child(even) td{background:#141a24}
+.md-modal-body hr{border:none;border-top:1px solid var(--border);margin:16px 0}
+.md-modal-body a{color:var(--accent);text-decoration:underline}
+.md-modal-body .fp-id-chip{font-size:11px;font-weight:700;padding:1px 8px;border-radius:12px;background:#3b1518;color:var(--red)}
+
+/* ================= light theme（默认深色；右上角切换）================= */
+html[data-theme="light"]{
+  --bg:#f6f8fa; --panel:#ffffff; --panel2:#eef2f6; --border:#d0d7de;
+  --text:#1f2328; --muted:#59636e; --accent:#0969da; --accent2:#1a7f37;
+  --red:#cf222e; --orange:#9a6700; --purple:#8250df; --cyan:#0d7c8a;
+  --green:#1a7f37; --yellow:#9a6700; --pink:#bf3989;
+}
+html[data-theme="light"] .header{background:linear-gradient(180deg,#f6f8fa,#ffffff)}
+html[data-theme="light"] .badge.ok{border-color:#aceebb;background:#dafbe1}
+html[data-theme="light"] .badge.fail{border-color:#ffcecb;background:#ffebe9}
+html[data-theme="light"] .badge.warn{border-color:#eed888;background:#fff8c5}
+html[data-theme="light"] .badge.info{border-color:#b6e3ff;background:#ddf4ff}
+html[data-theme="light"] .badge.purple{border-color:#d8b9ff;background:#fbefff}
+html[data-theme="light"] .kv{border-bottom-color:#e4e8ee}
+html[data-theme="light"] .perf-note{background:#f6f8fa;border-color:var(--border)}
+html[data-theme="light"] .card .go a:hover{background:#ddf4ff}
+html[data-theme="light"] th,html[data-theme="light"] td{border-bottom-color:#e4e8ee}
+html[data-theme="light"] th{background:#f0f3f7}
+html[data-theme="light"] tr:hover td{background:#eaeef2}
+html[data-theme="light"] tr.total td{background:#e6f4f6}
+html[data-theme="light"] .md-modal-panel{box-shadow:0 16px 48px rgba(31,35,40,.22)}
+html[data-theme="light"] .md-modal-head .actions button:hover{background:#eaeef2}
+html[data-theme="light"] .md-modal-body h2{border-bottom-color:#e4e8ee}
+html[data-theme="light"] .md-modal-body code,html[data-theme="light"] .md-modal-body pre{background:#f0f3f7;border-color:#e4e8ee}
+html[data-theme="light"] .md-modal-body blockquote{background:#f0f3f7}
+html[data-theme="light"] .md-modal-body th,html[data-theme="light"] .md-modal-body td{border-color:#d8dee4}
+html[data-theme="light"] .md-modal-body tr:nth-child(even) td{background:#f0f3f7}
+html[data-theme="light"] .md-modal-body .fp-id-chip{background:#ffebe9}
+
+</style>
+</head>
+<body>
+<div class="header">
+  <div class="header-top">
+    <h1>PyPTO Benchmark 综合看板</h1>
+    <div class="header-actions">
+      <button class="theme-toggle" id="theme-toggle" type="button" title="切换到浅色模式" aria-label="切换到浅色模式">主题：深色</button>
+      <a class="back-home" href="../index.html" title="返回 PyPTO Benchmark 综合看板索引首页">← 返回索引首页</a>
+    </div>
+  </div>
+  <div class="sub" id="h1-sub"></div>
+</div>
+<div class="wrap">
+
+  <!-- 汇总统计 -->
+  <section>
+    <div class="sec-title">运行汇总 <span class="en">SUMMARY</span></div>
+    <div class="stat-grid" id="stats"></div>
+    <div class="card" style="margin-top:14px">
+      <div style="font-weight:600;margin-bottom:8px">算子一览</div>
+      <table>
+        <thead><tr>
+          <th>算子</th><th>总体状态</th><th class="num">pypto 耗时</th><th class="num">pypto tokens</th><th class="num">verifier tokens</th><th class="num">断裂点</th><th>性能</th><th class="num">相对性能</th>
+        </tr></thead>
+        <tbody id="summary-tbody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- 全局报告链接 -->
+  <section>
+    <div class="sec-title">全局报告 <span class="en">GLOBAL REPORTS</span></div>
+    <div class="card">
+      <div class="report-links" id="global-links"></div>
+      <div class="hint" style="margin-top:10px">断裂点综合报告、单算子断裂点报告与各算子 DFX 报告均位于本工程 <span class="mono">reports/</span> 目录下。</div>
+    </div>
+  </section>
+
+  <!-- 算子卡片 -->
+  <section>
+    <div class="sec-title">算子明细 <span class="en">OPERATORS</span></div>
+    <div class="op-grid" id="op-grid"></div>
+  </section>
+
+  <div class="footer" id="footer"></div>
+</div>
+
+<!-- markdown report viewer -->
+<div class="md-modal" id="md-modal">
+  <div class="md-modal-panel">
+    <div class="md-modal-head">
+      <span class="t" id="md-modal-title"></span>
+      <div class="actions">
+        <button id="md-modal-back" type="button" style="display:none">← 返回来源</button>
+        <a id="md-modal-raw" href="#" target="_blank" rel="noopener">查看原文</a>
+        <button id="md-modal-close">关闭</button>
+      </div>
+    </div>
+    <div class="md-modal-body" id="md-modal-body"></div>
+  </div>
+</div>
+
+<!-- 数据不内嵌：页面运行时 fetch data/index_data.json 与 reports/*.md（需 HTTP 服务访问） -->
+<script src="mdrender.js"></script>
+<script>
+"use strict";
+let INDEX = null;
+
+const $ = id => document.getElementById(id);
+
+/* ---------------- theme（默认深色；右上角 #theme-toggle 切换） ---------------- */
+const THEME_KEY = "pypto-dashboard-theme";
+function themeName(){ return document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark"; }
+function applyTheme(t){
+  const light = t === "light";
+  document.documentElement.setAttribute("data-theme", light ? "light" : "dark");
+  const btn = $("theme-toggle");
+  if(btn){
+    btn.textContent = light ? "主题：浅色" : "主题：深色";
+    const tip = light ? "切换到深色模式" : "切换到浅色模式";
+    btn.title = tip;
+    btn.setAttribute("aria-label", tip);
+  }
+}
+function toggleTheme(){
+  const next = themeName() === "light" ? "dark" : "light";
+  applyTheme(next);
+  try{ localStorage.setItem(THEME_KEY, next); }catch(e){}
+  if(typeof rerenderForTheme === "function") rerenderForTheme();
+}
+function initTheme(){
+  let t = "dark";
+  try{ const s = localStorage.getItem(THEME_KEY); if(s === "light" || s === "dark") t = s; }catch(e){}
+  applyTheme(t);
+  const btn = $("theme-toggle");
+  if(btn) btn.onclick = toggleTheme;
+}
+initTheme();
+function esc(s){ return String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+
+/* ---------------- markdown report viewer ---------------- */
+/* Markdown 渲染 / 转义 / 链接白名单由共享实现提供（templates/mdrender.js，由生成器
+   内联进每个页面）——首页与算子页同一份实现，避免只改一处（review R2-20）。
+   相对链接以被展示 md 的目录为基准解析（review R2-16）。 */
+var mdBase = "";
+var mdStack = [];
+function mdRenderDoc(md){ return mdRender(md, {base: mdBase}); }
+const mdModal = $("md-modal");
+function openMd(title, mdText, rawHref, keepStack){
+  if(!keepStack) mdStack = [];
+  mdCurrent = { title, mdText, rawHref };
+  $("md-modal-title").textContent = title;
+  // 相对链接基准 = 被展示 md 所在目录（review R2-16）
+  mdBase = mdBaseOf(String(rawHref||"").replace(/^(\.\.\/)+/,"").replace(/^\.\//,""));
+  $("md-modal-body").innerHTML = mdRenderDoc(mdText);
+  const raw = $("md-modal-raw");
+  if(rawHref){ raw.href = rawHref; raw.style.display=""; } else { raw.style.display="none"; }
+  const back = $("md-modal-back");
+  if(back) back.style.display = mdStack.length ? "" : "none";
+  mdModal.classList.add("open");
+  document.body.style.overflow="hidden";
+}
+var mdCurrent = null;
+/* 打开弹窗内的相对 md 链接：页内加载并压入返回栈 */
+async function openRelMd(href, label){
+  try{
+    const r = await fetch(href, {cache:"no-store"});
+    if(!r.ok) throw new Error("HTTP "+r.status);
+    const txt = await r.text();
+    if(mdCurrent) mdStack.push(mdCurrent);
+    openMd(label || href.split("/").pop(), txt, href, true);
+    $("md-modal-body").scrollTop = 0;
+  }catch(err){ window.open(href, "_blank"); }
+}
+function mdBack(){
+  if(!mdStack.length) return;
+  const c = mdStack.pop();
+  openMd(c.title, c.mdText, c.rawHref, true);
+  $("md-modal-body").scrollTop = 0;
+}
+function closeMd(){ mdModal.classList.remove("open"); document.body.style.overflow=""; mdStack = []; mdCurrent = null; }
+function wireMdModal(){
+  $("md-modal-close").onclick = closeMd;
+  const back = $("md-modal-back");
+  if(back) back.onclick = mdBack;
+  $("md-modal-body").addEventListener("click", e=>{
+    const a = e.target.closest ? e.target.closest("a[href]") : null;
+    if(!a) return;
+    const href = a.getAttribute("href") || "";
+    if(/^(https?:|mailto:)/i.test(href)) return;
+    e.preventDefault();
+    if(href.startsWith("#")){
+      const hit = $("md-modal-body").querySelector(`[id="${CSS.escape(href.slice(1))}"]`);
+      if(hit && hit.scrollIntoView) hit.scrollIntoView({behavior:"smooth", block:"start"});
+      return;
+    }
+    openRelMd(href, a.textContent);
+  });
+  mdModal.addEventListener("click", e=>{ if(e.target===mdModal) closeMd(); });
+  document.addEventListener("keydown", e=>{ if(e.key==="Escape" && mdModal.classList.contains("open")) closeMd(); });
+}
+function fmtInt(n){ if(n==null) return "-"; return Number(n).toLocaleString("en-US"); }
+function fmtUs(u){ if(u==null) return "-"; if(u>=1000) return (u/1000).toFixed(2)+"ms"; return Number(u).toFixed(2)+" us"; }
+function humanTok(n){ if(n==null) return "-"; if(n>=1e9) return (n/1e9).toFixed(2)+"B"; if(n>=1e6) return (n/1e6).toFixed(2)+"M"; if(n>=1e3) return (n/1e3).toFixed(1)+"K"; return String(n); }
+function evalStatus(o){
+  return o.eval_status || (o.overall_status==="success" ? "passed"
+        : (["failed","fail","error"].includes(String(o.overall_status||"").toLowerCase()) ? "failed" : "untested"));
+}
+function overallBadge(o){
+  const st = evalStatus(o);
+  if(st==="passed") return '<span class="badge ok">PASS</span>';
+  if(st==="failed") return '<span class="badge fail">FAIL</span>';
+  return '<span class="badge info" title="仅有会话记录，尚无官方评测结论">未评测</span>';
+}
+function subBadges(o){
+  const py = o.pypto_status||"-", ve = o.verifier_status||"-";
+  const pyCls = (o.pypto_status==="success")?"ok":(o.pypto_status?"warn":"info");
+  const veCls = (o.verifier_status==="passed")?"ok":(o.verifier_status==="failed"?"fail":"info");
+  return `<span class="badge ${pyCls}">pypto: ${esc(py)}</span><span class="badge ${veCls}">verifier: ${esc(ve)}</span>`;
+}
+/* 交付耗时：4.4 的 min/max 已合并为平均值（final_us_avg），缺省回退 min */
+function deliveryUs(p){
+  if(!p) return null;
+  return p.final_us_avg!=null?p.final_us_avg:p.final_us_min;
+}
+function relPerf(p){
+  const deliv = deliveryUs(p);
+  if(!p || p.target_us==null || deliv==null) return "-";
+  return (p.target_us/deliv).toFixed(2);
+}
+function perfText(o){
+  if(o.metrics_enabled === false) return `<div class="perf-note">性能指标：<b>未启用</b></div>`;
+  const p = o.perf;
+  if(!p.tuned){
+    return `<div class="perf-note">性能调优：<b>未进入调优</b>（无调优数据）${p.target_us!=null?` · 目标 ${fmtUs(p.target_us)}`:""}</div>`;
+  }
+  let parts = [];
+  parts.push(`调优 ${p.adopted>0||p.failed>0?`采纳 ${p.adopted} / 失败 ${p.failed}`:"进行中"}`);
+  const deliv = deliveryUs(p);
+  if(deliv!=null) parts.push(`交付 ~${fmtUs(deliv)}（均值）`);
+  if(p.baseline_us!=null) parts.push(`基线 ${fmtUs(p.baseline_us)}`);
+  if(p.improvement_pct!=null) parts.push(`${p.improvement_pct}%`);
+  if(p.target_met===true) parts.push(`<span class="ok">目标达成 ✅</span>`);
+  else if(p.target_met===false) parts.push(`<span class="bad">目标未达成</span>`);
+  if(p.ratio!=null) parts.push(`verifier 达标率 ${(p.ratio*100).toFixed(1)}%`);
+  return `<div class="perf-note">${parts.join(" · ")}</div>`;
+}
+function durationText(o){
+  if(o.conversation_enabled === false) return "未启用";
+  const d=[];
+  if(o.pypto_duration_human) d.push(`pypto ${o.pypto_duration_human}`);
+  if(o.verifier_duration_human && o.verifier_duration_human!=="0h0m0s") d.push(`verifier ${o.verifier_duration_human}`);
+  return d.join(" + ") || "-";
+}
+function tokenText(o){
+  if(o.conversation_enabled === false) return "未启用";
+  const t=o.tokens;
+  return `pypto ${humanTok(t.pypto)}${t.verifier?` + verifier ${humanTok(t.verifier)}`:""} ≈ ${humanTok(t.total)}`;
+}
+
+function renderStats(s){
+  const st=$("stats");
+  const cards=[
+    ["算子总数", s.total, ""],
+    ["通过", s.passed, "green"],
+    ["失败", s.failed, "red"],
+    ["未评测", s.untested||0, "cyan"],
+    ["总 pypto 耗时", s.total_pypto_human, "cyan"],
+    ["总 Token", humanTok(s.total_tokens), "purple"],
+    ["断裂点总数", s.total_fracture_points, "red"],
+    ["Type-1 断裂点", s.total_fracture_type1, ""],
+    ["框架 / 工作流断裂点", `${s.total_fracture_framework||0} / ${s.total_fracture_workflow||0}`, "red"],
+    ["断裂点归属（主 / 子）", `${s.total_fracture_main||0} / ${s.total_fracture_subagent||0}`, ""],
+    ["断裂点分档（缺陷/缺失/偶发）", `${s.total_fracture_defect||0} / ${s.total_fracture_gap||0} / ${s.total_fracture_anomaly||0}`, ""],
+  ];
+  st.innerHTML = cards.map(([lb,v,cls])=>`<div class="stat"><div class="lb">${lb}</div><div class="vl ${cls||""}">${esc(v)}</div></div>`).join("");
+}
+
+function renderGlobalLinks(){
+  const gl=$("global-links");
+  const links = INDEX.global_links || [];
+  gl.innerHTML = links.length
+    ? links.map(l=>`<a href="#" data-md-url="${esc(l.url)}" data-md-title="${esc(l.label)}">${esc(l.label)}</a>`).join("")
+    : '<span class="hint">无全局报告链接</span>';
+  gl.querySelectorAll("a[data-md-url]").forEach(a=>{
+    a.onclick = async e=>{
+      e.preventDefault();
+      const url = a.getAttribute("data-md-url");
+      const label = a.getAttribute("data-md-title");
+      // md 不内嵌，点击时动态 fetch；失败则新标签打开原文
+      try{
+        const r = await fetch(url, {cache:"no-store"});
+        if(!r.ok) throw new Error("HTTP "+r.status);
+        openMd(label, await r.text(), url);
+      }catch(err){
+        window.open(url, "_blank");
+      }
+    };
+  });
+}
+
+function renderTable(){
+  const tb=$("summary-tbody");
+  tb.innerHTML = INDEX.operators.map(o=>`<tr>
+    <td><a href="${esc(o.links.page)}"><span class="mono">${esc(o.op_name)}</span></a><div class="hint">${esc(o.case_id)}</div></td>
+    <td>${overallBadge(o)}</td>
+    <td class="num">${o.conversation_enabled===false?"未启用":esc(o.pypto_duration_human)}</td>
+    <td class="num">${o.conversation_enabled===false?"未启用":fmtInt(o.tokens.pypto)}</td>
+    <td class="num">${o.conversation_enabled===false?"未启用":fmtInt(o.tokens.verifier)}</td>
+    <td class="num">${o.fracture_enabled===false?"未启用":`${o.fracture_points.total}<span class="hint"> (框架${(o.fracture_points.by_domain||{}).框架||0}/工作流${(o.fracture_points.by_domain||{}).工作流||0} · T1 ${o.fracture_points.type1})</span>`}</td>
+    <td>${o.metrics_enabled===false?"未启用":(o.perf.tuned?`${fmtUs(deliveryUs(o.perf))}${o.perf.target_met?" ✅":" ❌"}`:"未调优")}</td>
+    <td class="num">${o.metrics_enabled===false?"-":relPerf(o.perf)}</td>
+  </tr>`).join("");
+  const mk = html => { const t=document.createElement("template"); t.innerHTML=html.trim(); return t.content.firstChild; };
+  tb.appendChild(mk(`<tr class="total"><td>合计 (${INDEX.summary.total})</td><td>${INDEX.summary.passed} PASS / ${INDEX.summary.failed} FAIL${(INDEX.summary.untested||0)?` / ${INDEX.summary.untested} 未评测`:""}</td>
+    <td class="num">${esc(INDEX.summary.total_pypto_human)}</td>
+    <td class="num">${fmtInt(INDEX.summary.total_pypto_tokens)}</td><td class="num">${fmtInt(INDEX.summary.total_verifier_tokens)}</td>
+    <td class="num">${INDEX.summary.total_fracture_points}<span class="hint"> (T1 ${INDEX.summary.total_fracture_type1} · 主${INDEX.summary.total_fracture_main||0}/子${INDEX.summary.total_fracture_subagent||0})</span></td><td></td><td class="num"></td></tr>`));
+}
+
+function renderCards(){
+  const grid=$("op-grid");
+  grid.innerHTML = INDEX.operators.map(o=>`
+    <div class="card">
+      <div class="top">
+        <div>
+          <div class="op-name"><span class="mono">${esc(o.op_name)}</span></div>
+          <div class="case">${esc(o.case_id)}${o.formula?` · ${esc(o.formula.slice(0,64))}${o.formula.length>64?"…":""}`:""}</div>
+        </div>
+        <div class="badges">${overallBadge(o)}</div>
+      </div>
+      <div class="badges">${subBadges(o)}</div>
+      <div class="kv-grid">
+        <div class="kv"><span class="k">开发状态</span><span class="v">${esc(o.pypto_status||"-")}</span></div>
+        <div class="kv"><span class="k">验证状态</span><span class="v">${esc(o.verifier_status||"-")}</span></div>
+        <div class="kv"><span class="k">执行轨迹</span><span class="v mono">${o.conversation_enabled===false?"未启用":`${fmtInt(o.exec_records)} calls`}</span></div>
+        <div class="kv"><span class="k">生成耗时</span><span class="v">${esc(durationText(o))}</span></div>
+        <div class="kv"><span class="k">Token 开销</span><span class="v mono">${esc(tokenText(o))}</span></div>
+        <div class="kv"><span class="k">断裂点</span><span class="v mono">${o.fracture_enabled===false?"未启用":`${o.fracture_points.total}<span class="hint">（框架 ${(o.fracture_points.by_domain||{}).框架||0} / 工作流 ${(o.fracture_points.by_domain||{}).工作流||0} / 其他 ${(o.fracture_points.by_domain||{}).其他||0}）</span>`}</span></div>
+        <div class="kv"><span class="k">起止时间</span><span class="v mono" style="font-size:11px">${esc((o.started_at||"").slice(0,16))} → ${esc((o.finished_at||"").slice(0,16))}</span></div>
+      </div>
+      ${perfText(o)}
+      <div class="go"><a href="${esc(o.links.page)}">进入算子看板 →</a></div>
+    </div>`).join("");
+}
+
+function init(){
+  wireMdModal();
+  $("h1-sub").textContent =
+    `${INDEX.operators.length} 个算子 · 生成于 ${esc(INDEX.generated_at||"")} · ` +
+    `${INDEX.summary.passed} PASS / ${INDEX.summary.failed} FAIL`
+    + ((INDEX.summary.untested||0) ? ` / ${INDEX.summary.untested} 未评测` : "")
+    + ` · 总 pypto 耗时 ${esc(INDEX.summary.total_pypto_human)}`;
+  renderStats(INDEX.summary);
+  renderGlobalLinks();
+  renderTable();
+  renderCards();
+  $("footer").innerHTML = `schema ${INDEX.schema_version} · 数据 ${INDEX.operators.length} 个算子 · PyPTO Benchmark 综合看板`;
+}
+
+async function boot(){
+  /* 数据不内嵌：运行时 fetch data/index_data.json */
+  try{
+    const r = await fetch("data/index_data.json", {cache:"no-store"});
+    if(!r.ok) throw new Error("HTTP "+r.status);
+    INDEX = await r.json();
+  }catch(err){
+    document.body.innerHTML = `<div style="padding:60px;text-align:center">
+      <h2>无法加载看板数据</h2>
+      <p style="color:var(--muted);margin-top:12px">页面数据不内嵌，需通过本地 HTTP 服务访问整个看板目录：</p>
+      <pre style="background:var(--panel2);border:1px solid var(--border);border-radius:8px;padding:14px;margin:18px auto;max-width:680px;text-align:left">python3 -m http.server 8000 --directory 看板工程根目录（含 operators/ 子目录）</pre>
+      <p style="color:var(--muted)">然后访问 <code>http://localhost:8000/index.html</code>（综合首页）或
+        <code>http://localhost:8000/operators/index.html?op=&lt;算子名&gt;</code>（各算子页）</p>
+      <p style="color:var(--red);margin-top:12px">错误详情：${esc(err.message)}</p>
+    </div>`;
+    return;
+  }
+  init();
+}
+boot();
+</script>
+</body>
+</html>

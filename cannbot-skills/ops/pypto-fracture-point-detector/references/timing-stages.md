@@ -6,6 +6,11 @@
 - **对应阶段**：断裂点发生时处于的 pypto-op-orchestrator 工作流阶段（Stage 1-7）
 - **解决或绕过耗时**：从首次出现信号到问题被解决/绕过的时长
 
+> **分析单元是整个对话**：`root_full.json` 的根节点是主 agent，`children[]` 是子 agent 会话，
+> 二者共用一条时间线。子 agent 的时间戳与主 agent **交错**（子 agent 往往在父会话的某个
+> `task` 调用窗口内运行），统计"发生时间"时不要按会话分段，也不要假设子 agent 一定晚于主 agent。
+> 断裂点归属见 `references/agent-attribution.md`；发生时间取**首个信号**所在的会话时刻。
+
 ## 时间锚点提取
 
 ### 数据源优先级
@@ -17,6 +22,9 @@
 | 3 | 当前会话（opencode DB，`scripts/session_db.py`） | tool/text/step 均有 `time_created` |
 
 ### 1. 从 `root_full.json` 提取（精度最高）
+
+> 遍历时按树序递归 `children[]`，把主 agent 与全部子 agent 的消息放入同一时间轴；
+> 每条消息记录其 `session_id`，用于断裂点的归属与证据定位。
 
 结构示例：
 
