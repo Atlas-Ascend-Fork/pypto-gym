@@ -197,7 +197,7 @@ Merge Tuning Guide (hashOrder = merge key)
 
 **参考资料**
 
-- [vec_nbuffer_setting 参数设置说明](https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/api/config/pypto-set_pass_options.md)
+- [vec_nbuffer_setting 参数设置说明](https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/api/tensor_api/config/pypto-set_pass_options.md)
 
 ##### 2.2 手动合图方案（sg_set_scope）
 
@@ -349,7 +349,7 @@ python3 scripts/leafhash_to_code.py <output_dir>
 **参考资料**
 
 - [leafHash → 前端代码映射方法](leafhash-to-code-mapping.md)
-- [sg_set_scope 参数设置说明](https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/api/config/pypto-set_pass_options.md)
+- [sg_set_scope 参数设置说明](https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/api/tensor_api/config/pypto-set_pass_options.md)
 
 #### 3. Cube 合图
 
@@ -379,7 +379,7 @@ python3 scripts/leafhash_to_code.py <output_dir>
 
 **参考资料**
 
-- [cube_l1_reuse_setting 参数设置说明](https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/api/config/pypto-set_pass_options.md)
+- [cube_l1_reuse_setting 参数设置说明](https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/api/tensor_api/config/pypto-set_pass_options.md)
 
 ##### 3.2 CubeNBuffer 策略（用于合并同构的子图）
 
@@ -410,7 +410,7 @@ python3 scripts/leafhash_to_code.py <output_dir>
 
 **参考资料**
 
-- [cube_nbuffer_setting 参数设置说明](https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/api/config/pypto-set_pass_options.md)
+- [cube_nbuffer_setting 参数设置说明](https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/api/tensor_api/config/pypto-set_pass_options.md)
 
 ##### 3.3 L1Reuse 与 CubeNBuffer 的协同使用
 
@@ -519,7 +519,7 @@ if pypto.platform.npuarch == 'DAV_3510':
 
 **参考资料**
 
-- [sg_set_scope 参数设置说明](https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/api/config/pypto-set_pass_options.md)
+- [sg_set_scope 参数设置说明](https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/api/tensor_api/config/pypto-set_pass_options.md)
 
 ---
 
@@ -1351,7 +1351,7 @@ if pypto.platform.npuarch == 'DAV_3510':
 
 **参考资料**
 
-- [sg_set_ooo_scope 参数设置说明](https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/api/config/pypto-set_pass_options.md)
+- [sg_set_ooo_scope 参数设置说明](https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/api/tensor_api/config/pypto-set_pass_options.md)
 
 ### 5.4 sg_set_tunevf_mode 旋钮（VF 调优 Pass 行为模式）
 

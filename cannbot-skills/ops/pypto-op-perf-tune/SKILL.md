@@ -652,7 +652,7 @@ SWIMLANE 重试"的回环是预期行为，不是异常——外循环机制天�
    - **阶段交接摘要**：从三个 PHASE_SUMMARY 中提取已采纳/已失败的优化记录
    - **最终状态看板**：步骤 1 输出的目标达成状态
 
-   ````markdown
+````markdown
 
 # [算子名称] 性能调优报告
 
@@ -741,7 +741,7 @@ SWIMLANE 重试"的回环是预期行为，不是异常——外循环机制天�
    ---
    *报告生成时间: {timestamp}*
 
-   ````
+````
 
 3. 保存调优报告到算子目录下（文件名：`{op_name}_tuning_report.md`）
 
@@ -797,9 +797,9 @@ SWIMLANE 重试"的回环是预期行为，不是异常——外循环机制天�
 - [tune-incore](tune-incore/SKILL.md) - 核内性能调优
 
 ### 案例和文档
-- [性能调优文档](https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/tutorials/debug/performance.md)
-- [Matmul 高性能编程](https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/tutorials/debug/matmul_performance_guide.md)
-- [性能优化案例](https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/tutorials/debug/performance_case_quantindexerprolog.md)
+- [性能调优文档](https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/guide/programming_guide/tensor/debug/performance.md)
+- [Matmul 高性能编程](https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/guide/programming_guide/tensor/debug/matmul_performance_guide.md)
+- [性能优化案例](https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/guide/programming_guide/tensor/debug/performance_case_quantindexerprolog.md)
 - [性能调优报告模板](./perf-analyzer/templates/performance_report_template.md)
 - 高性能编程实践（真实算子实现）：用 skill `pypto-docs-search` 搜索算子参考实现
-- [API 接口文档](https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/api/)
+- [API 接口文档](https://gitcode.com/cann/pypto/tree/master/docs/zh/api)

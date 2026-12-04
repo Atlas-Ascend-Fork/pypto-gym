@@ -1193,7 +1193,7 @@ Rule 1 & 2 → Rule 3 → Rule 4 → S-14 兼容性检查（详见 [catalog](../
 
 ## 参考资料
 
-- [性能调优文档](https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/tutorials/debug/performance.md)
-- [GDR 算子案例](https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/tutorials/debug/performance_case_GDR.md)
-- [Matmul 高性能编程](https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/tutorials/debug/matmul_performance_guide.md)
+- [性能调优文档](https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/guide/programming_guide/tensor/debug/performance.md)
+- [GDR 算子案例](https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/guide/programming_guide/tensor/debug/performance_case_GDR.md)
+- [Matmul 高性能编程](https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/guide/programming_guide/tensor/debug/matmul_performance_guide.md)
 - [典型案例库](cases/README.md)

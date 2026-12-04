@@ -64,7 +64,7 @@ Stitch 配置决定了多少个 root function 被同时下发调度。
 ```
 
 **参考资料**
-- [stitch_function_max_num 参数设置说明](https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/api/config/pypto-frontend-jit.md)
+- [stitch_function_max_num 参数设置说明](https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/api/tensor_api/config/pypto-frontend-jit.md)
 
 #### 1.2 参数影响
 
@@ -118,7 +118,7 @@ Matmul TileShape 调优决策树（分支细节与示例见该参考 §1）：M�
 **注意事项**：综合考虑 L2 复用与负载均衡的影响，不同场景的最佳配置策略不同。
 
 **参考资料**
-- [device_sched_mode 参数设置说明](https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/api/config/pypto-frontend-jit.md)
+- [device_sched_mode 参数设置说明](https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/api/tensor_api/config/pypto-frontend-jit.md)
 
 
 ### 6. Matmul 访存布局优化（L2 命中率优化）
@@ -157,7 +157,7 @@ Matmul TileShape 调优决策树（分支细节与示例见该参考 §1）：M�
 
 **参考资料**
 
-- [ooo_sched_mode 参数设置说明](https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/api/config/pypto-set_pass_options.md)
+- [ooo_sched_mode 参数设置说明](https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/api/tensor_api/config/pypto-set_pass_options.md)
 
 
 ### 8. VF 融合（A5 平台）
@@ -204,7 +204,7 @@ if pypto.platform.npuarch == 'DAV_3510':
 
 **参考资料**
 
-- [sg_set_tunevf_mode 参数设置说明](https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/api/config/pypto-set_pass_options.md)
+- [sg_set_tunevf_mode 参数设置说明](https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/api/tensor_api/config/pypto-set_pass_options.md)
 
 ### 9. ready_on_host_tensors（减少 host 下发开销）
 
@@ -510,7 +510,7 @@ if pypto.platform.npuarch == 'DAV_3510':
 
 ## 参考资料
 
-- [性能调优文档](https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/tutorials/debug/performance.md)
-- [Matmul 高性能编程](https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/tutorials/debug/matmul_performance_guide.md)
+- [性能调优文档](https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/guide/programming_guide/tensor/debug/performance.md)
+- [Matmul 高性能编程](https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/guide/programming_guide/tensor/debug/matmul_performance_guide.md)
 - 算子参考实现案例（attention 类等）：用 `pypto-docs-search` 搜索算子参考实现
-- [性能优化案例](https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/tutorials/debug/performance_case_quantindexerprolog.md)
+- [性能优化案例](https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/guide/programming_guide/tensor/debug/performance_case_quantindexerprolog.md)
