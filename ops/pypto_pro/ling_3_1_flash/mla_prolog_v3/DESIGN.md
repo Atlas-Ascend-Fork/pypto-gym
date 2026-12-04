@@ -1,6 +1,6 @@
 # MLA Prolog V3 设计说明
 
-算子面向 Ling 3.1 Flash 的非量化 BF16 MLA 前处理。入口将 token 展平为 `T` 行，调用一个混合 Cube/Vector 的 JIT kernel。输入转换、输出分配和 launch 参数由 Host 包装处理。 [算子实现](mla_prolog_v3_impl.py#L790) · [调用契约](README.md)
+算子面向 Ling 3.1 Flash 的非量化 BF16 MLA 前处理。Host 包装负责输入校验、形状展平、分配输出与工作区，以及设置 launch 参数，随后调用一个混合 Cube/Vector 的 JIT kernel。gamma 和 sin/cos 在 kernel 内转成 FP32 参与计算。 [算子实现](mla_prolog_v3_impl.py#L797) · [调用契约](README.md)
 
 ## 1 计算阶段划分
 
@@ -53,14 +53,14 @@ Host 按可用 AIC/AIV 配额选择混合核组数，每组为 1 AIC 和 2 AIV�
 | L1 | 下投影的 A 双槽地址为 0/393216，B 双槽为 131072/262144。合组上投影的 B 宽槽和下投影地址重叠，切换前排空 Cube 流水 |
 | L0A/L0B | 左右操作数分别使用 Tile Group 槽位轮转，由 mutex 约束读写。合组上投影的 K64 实现使用四个 L0B 槽 |
 | L0C | 合组任务的三个累加器起址 0/65536/131072，M128×N128 的 FP32 有效数据每块 64 KiB |
-| UB | CQ/KV 的 BF16 整行打包区与默认 Query RoPE 输出区共用地址 81920、mutex 12。默认 RoPE 的源数据和 sin/cos 各用双槽 |
-| QR 直传 UB | 每个 AIV 接收两块 `[64,128]` FP32，起址 98304/131072。sin/cos 按半块搬运，输出按两个 head 打包 |
+| UB | CQ/KV 的 BF16 整行打包区与默认 Query RoPE 输出区共用地址 81920、mutex 12。默认 Query RoPE 的 FP32 QR 源数据与 BF16 sin/cos 各用双槽 |
+| QR 直传 UB | 每个 AIV 接收两块 `[64,128]` FP32，起址 98304/131072。BF16 sin/cos 按半块搬运，输出按两个 head 打包 |
 
 GM 临时 Tensor 在 Host 端按轮上限分配一次。关闭 `query_norm_flag` 时，满轮的 `cq_raw`、`dkv_raw`、`c_q`、`qcqr`、`qcqr_f32` 合计 **388.125 MiB**。QR 直传时，末项缩为 96 KiB 的参数占位，合计约 **148.22 MiB**。这些数字只计上述临时 Tensor。 [片上分配](mla_prolog_v3_impl.py#L828) · [GM 分配](mla_prolog_v3_impl.py#L1236)
 
 ### 3.3 寄存器与向量数据
 
-CQ RMSNorm 将 1536 维分成两个 12×64 片段做平方和，再归约为每行 RMS。KV RMSNorm 处理 8×64。归一化、逐列权重乘法和缩放使用 FP32，写回前转换并打包 BF16。RoPE 从相邻偶数、奇数列取值，输出按两个半区排列。默认 Query RoPE 一次打包 16 个 head，片上路径按有效半块行数打包两个 head。 [Vector 函数](mla_prolog_v3_impl.py#L121)
+CQ RMSNorm 将 1536 维分成两个 12×64 片段做平方和，再归约为每行 RMS。KV RMSNorm 处理 8×64。两路 gamma 和 sin/cos 以 BF16 从 GM 搬到 UB，VF 用 `UNPK_B16` 读取并转成 FP32。归一化、逐列权重乘法、缩放和 RoPE 保持 FP32 运算，写回前打包成 BF16。RoPE 从相邻偶数、奇数列取值，输出按两个半区排列。默认 Query RoPE 一次打包 16 个 head，片上路径按有效半块行数打包两个 head。 [Vector 函数](mla_prolog_v3_impl.py#L121)
 
 ## 4 接口选择
 

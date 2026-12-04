@@ -95,6 +95,7 @@ class MlaKey:
     KvDownNGroup = TilingKeyField(bits=2, values=[1, 2, 3])
     DownShortTail = TilingKeyField(bits=2, values=[0, 1, 2, 3])
     FuseQr = TilingKeyField(bits=1, values=[0, 1])
+    PagedCache = TilingKeyField(bits=1, values=[0, 1])
 
 
 def _pick_m(tokens):
@@ -213,8 +214,10 @@ def _rope_row(src, sin_tile, cos_tile, dst, base: pl.DT_INT64):
     idx_o = vf.adds(idx_e, 1, preg_i)
     half = vf.full(32, preg_i, dtype=pl.DT_INT32)
     high = vf.ge(lanes, half, preg_i)
-    cos = vf.load_align(cos_tile, 0)
-    sin = vf.load_align(sin_tile, 0)
+    cos_bf = vf.load_align(cos_tile, 0, dist=pl.LoadDist.UNPK_B16)
+    sin_bf = vf.load_align(sin_tile, 0, dist=pl.LoadDist.UNPK_B16)
+    cos = vf.astype(cos_bf, preg, dtype=FP32)
+    sin = vf.astype(sin_bf, preg, dtype=FP32)
     # FP32 gather takes unsigned 32-bit offsets. These offsets are nonnegative.
     idx_e_u32 = vf.bit_cast(idx_e, dtype=pl.DT_UINT32)
     idx_o_u32 = vf.bit_cast(idx_o, dtype=pl.DT_UINT32)
@@ -238,7 +241,8 @@ def _norm_pack_cq(src, gamma, rms_tile, dst, alpha: pl.DT_FP32, start: pl.DT_INT
     for c in pl.range(24):
         off = (start + c) * 64
         a = vf.load_align(src, off)
-        g = vf.load_align(gamma, off)
+        g_bf = vf.load_align(gamma, off, dist=pl.LoadDist.UNPK_B16)
+        g = vf.astype(g_bf, mask, dtype=FP32)
         normalized = vf.div(a, rms, mask)
         weighted = vf.mul(normalized, g, mask)
         scaled = vf.muls(weighted, alpha, mask)
@@ -255,7 +259,8 @@ def _norm_pack_kv(src, gamma, rms_tile, dst, alpha: pl.DT_FP32, start: pl.DT_INT
     for c in pl.range(8):
         off = (start + c) * 64
         a = vf.load_align(src, off)
-        g = vf.load_align(gamma, off)
+        g_bf = vf.load_align(gamma, off, dist=pl.LoadDist.UNPK_B16)
+        g = vf.astype(g_bf, mask, dtype=FP32)
         normalized = vf.div(a, rms, mask)
         weighted = vf.mul(normalized, g, mask)
         scaled = vf.muls(weighted, alpha, mask)
@@ -275,8 +280,10 @@ def _rope_pack_heads(src, sin_tile, cos_tile, dst):
     idxloc = vf.and_(idxloc, c63, preg_i)
     half = vf.full(32, preg_i, dtype=pl.DT_INT32)
     high = vf.ge(lanes, half, preg_i)
-    cos = vf.load_align(cos_tile, 0)
-    sin = vf.load_align(sin_tile, 0)
+    cos_bf = vf.load_align(cos_tile, 0, dist=pl.LoadDist.UNPK_B16)
+    sin_bf = vf.load_align(sin_tile, 0, dist=pl.LoadDist.UNPK_B16)
+    cos = vf.astype(cos_bf, preg, dtype=FP32)
+    sin = vf.astype(sin_bf, preg, dtype=FP32)
     sneg = vf.neg(sin, preg)
     s_signed = vf.select(sin, sneg, high)
     for head in pl.range(16):
@@ -308,8 +315,10 @@ def _rope_pack_qr_pair(src0, src1, sin_tile, cos_tile, dst, rows: pl.DT_INT64):
     half = vf.full(32, preg_i, dtype=pl.DT_INT32)
     high = vf.ge(lanes, half, preg_i)
     for row in pl.range(rows):
-        cos = vf.load_align(cos_tile, [row, 0])
-        sin = vf.load_align(sin_tile, [row, 0])
+        cos_bf = vf.load_align(cos_tile, [row, 0], dist=pl.LoadDist.UNPK_B16)
+        sin_bf = vf.load_align(sin_tile, [row, 0], dist=pl.LoadDist.UNPK_B16)
+        cos = vf.astype(cos_bf, preg, dtype=FP32)
+        sin = vf.astype(sin_bf, preg, dtype=FP32)
         sneg = vf.neg(sin, preg)
         s_signed = vf.select(sin, sneg, high)
         for head in pl.range(2):
@@ -789,10 +798,10 @@ def mla_prolog_v3_kernel(
     x: pl.Tensor[[pl.DYNAMIC, pl.DYNAMIC], BF16],
     w_dq: pl.Tensor[[pl.DYNAMIC, HCQ], BF16, pl.NZ],
     w_dkv_kr: pl.Tensor[[pl.DYNAMIC, NKR], BF16, pl.NZ],
-    gamma_cq: pl.Tensor[[1, HCQ], FP32],
-    gamma_ckv: pl.Tensor[[1, HCKV], FP32],
-    rope_sin: pl.Tensor[[pl.DYNAMIC, DR], FP32],
-    rope_cos: pl.Tensor[[pl.DYNAMIC, DR], FP32],
+    gamma_cq: pl.Tensor[[1, HCQ], BF16],
+    gamma_ckv: pl.Tensor[[1, HCKV], BF16],
+    rope_sin: pl.Tensor[[pl.DYNAMIC, DR], BF16],
+    rope_cos: pl.Tensor[[pl.DYNAMIC, DR], BF16],
     w_uq_qr: pl.Tensor[[HCQ, NH * (D + DR)], BF16, pl.NZ],
     w_uk: pl.Tensor[[NH * D, HCKV], BF16],
     cq_raw: pl.Tensor[[pl.DYNAMIC, HCQ], FP32],
@@ -827,20 +836,21 @@ def mla_prolog_v3_kernel(
     he = x.shape[1]
     f32_1536 = pl.TileType(shape=[1, HCQ], dtype=FP32, target_memory=pl.MemorySpace.Vec)
     f32_576 = pl.TileType(shape=[1, NKR], dtype=FP32, target_memory=pl.MemorySpace.Vec)
-    f32_512 = pl.TileType(shape=[1, HCKV], dtype=FP32, target_memory=pl.MemorySpace.Vec)
     f32_64 = pl.TileType(shape=[1, DR], dtype=FP32, target_memory=pl.MemorySpace.Vec)
+    bf16_1536 = pl.TileType(shape=[1, HCQ], dtype=BF16, target_memory=pl.MemorySpace.Vec)
+    bf16_512 = pl.TileType(shape=[1, HCKV], dtype=BF16, target_memory=pl.MemorySpace.Vec)
     bf16_64 = pl.TileType(shape=[1, DR], dtype=BF16, target_memory=pl.MemorySpace.Vec)
     sm = pl.make_tile_group(type=f32_1536, addrs=18432, mutex_ids=[16])
-    gcq = pl.make_tile_group(type=f32_1536, addrs=24576, mutex_ids=[17])
-    gckv = pl.make_tile_group(type=f32_512, addrs=30720, mutex_ids=[18])
+    gcq = pl.make_tile_group(type=bf16_1536, addrs=24576, mutex_ids=[17])
+    gckv = pl.make_tile_group(type=bf16_512, addrs=30720, mutex_ids=[18])
     qs = pl.make_tile_group(type=f32_576, addrs=39680, mutex_ids=[22])
     acc_v = pl.make_tile_group(type=f32_64, addrs=41984, mutex_ids=[23])
     part0 = pl.make_tile_group(type=f32_64, addrs=42240, mutex_ids=[24])
     part1 = pl.make_tile_group(type=f32_64, addrs=42496, mutex_ids=[25])
     chunk = pl.make_tile_group(type=f32_64, addrs=42752, mutex_ids=[26])
     chunkbf = pl.make_tile_group(type=bf16_64, addrs=43008, mutex_ids=[27])
-    sn = pl.make_tile_group(type=f32_64, addrs=43264, mutex_ids=[28])
-    cs = pl.make_tile_group(type=f32_64, addrs=43520, mutex_ids=[29])
+    sn = pl.make_tile_group(type=bf16_64, addrs=43264, mutex_ids=[28])
+    cs = pl.make_tile_group(type=bf16_64, addrs=43520, mutex_ids=[29])
     rorf = pl.make_tile_group(type=f32_64, addrs=43776, mutex_ids=[30])
     a_big = pl.make_tile_group(
         type=pl.TileType(shape=[MRows, DOWN_KSTEP], dtype=BF16, target_memory=pl.MemorySpace.Mat),
@@ -935,8 +945,8 @@ def mla_prolog_v3_kernel(
     qr_source = pl.make_tile_group(
         type=pl.TileType(shape=[HB, DR], dtype=FP32, target_memory=pl.MemorySpace.Vec),
         addrs=[65536, 69632], mutex_ids=[31, 0])
-    qr_sin = pl.make_tile_group(type=f32_64, addrs=[73728, 74240], mutex_ids=[1, 3])
-    qr_cos = pl.make_tile_group(type=f32_64, addrs=[73984, 74496], mutex_ids=[2, 4])
+    qr_sin = pl.make_tile_group(type=bf16_64, addrs=[73728, 74240], mutex_ids=[1, 3])
+    qr_cos = pl.make_tile_group(type=bf16_64, addrs=[73984, 74496], mutex_ids=[2, 4])
     qr_packed = pl.make_tile_group(
         type=pl.TileType(shape=[1, HB * DR], dtype=BF16, target_memory=pl.MemorySpace.Vec),
         addrs=81920, mutex_ids=[12])
@@ -952,7 +962,7 @@ def mla_prolog_v3_kernel(
         qr_half = pl.TileType(shape=[64, 128], dtype=FP32, target_memory=pl.MemorySpace.Vec)
         qr_left = pl.make_tile_group(type=qr_half, addrs=98304, mutex_ids=[7])
         qr_right = pl.make_tile_group(type=qr_half, addrs=131072, mutex_ids=[8])
-        qr_trig = pl.TileType(shape=[64, DR], dtype=FP32, target_memory=pl.MemorySpace.Vec)
+        qr_trig = pl.TileType(shape=[64, DR], dtype=BF16, target_memory=pl.MemorySpace.Vec)
         qr_batch_sin = pl.make_tile_group(type=qr_trig, addrs=163840, mutex_ids=[1])
         qr_batch_cos = pl.make_tile_group(type=qr_trig, addrs=180224, mutex_ids=[2])
         qr_pair_out = pl.make_tile_group(
@@ -963,6 +973,7 @@ def mla_prolog_v3_kernel(
     round_limit = 1 if Schedule == SMALL_T else tokens
     round_step = 1 if Schedule == SMALL_T else round_rows
     uk_m_group = 1 if Schedule == SMALL_T else UK_M_GROUP
+    cache_capacity = pl.min(kv_cache.shape[0], kr_cache.shape[0]) if PagedCache else 0
     for token_base in pl.range(0, round_limit, round_step):
         rows_in_round = tokens if Schedule == SMALL_T else pl.min(round_rows, tokens - token_base)
         m_blocks = (rows_in_round + MRows - 1) // MRows
@@ -1051,18 +1062,22 @@ def mla_prolog_v3_kernel(
             pl.system.wait_cross_core(pipe=pl.PipeType.MTE2, event_id=7)
             pl.system.sync_all(core_type=pl.SyncCoreType.AIV_ONLY)
             for row in pl.range(pl.get_block_idx(), rows_in_round, vector_workers):
-                pl.load(qs_t, dkv_raw, [row, 0])
-                _rowsum_sq4_kv(qs_t, part0_t)
-                _rms_from_part(part0_t, acc_v_t, inv_ckv, eps_ckv)
-                _norm_pack_kv(qs_t, gckv_t, acc_v_t, norm_kv_t, alpha_kv, 0)
-                slot = pl.getval(cache_index, token_base + row)
-                pl.store(kv_cache, norm_kv_t, [slot, 0])
-                _copy_kr_chunk(qs_t, chunk_t, HCKV)
-                pl.load(sn_t, rope_sin, [token_base + row, 0])
-                pl.load(cs_t, rope_cos, [token_base + row, 0])
-                _rope_row(chunk_t, sn_t, cs_t, rorf_t, 0)
-                _pack_chunk(rorf_t, chunkbf_t)
-                pl.store(kr_cache, chunkbf_t, [slot, 0])
+                token_row = token_base + row
+                slot = token_row
+                if PagedCache:
+                    slot = pl.getval(cache_index, token_row)
+                if not PagedCache or (slot >= 0 and slot < cache_capacity):
+                    pl.load(qs_t, dkv_raw, [row, 0])
+                    _rowsum_sq4_kv(qs_t, part0_t)
+                    _rms_from_part(part0_t, acc_v_t, inv_ckv, eps_ckv)
+                    _norm_pack_kv(qs_t, gckv_t, acc_v_t, norm_kv_t, alpha_kv, 0)
+                    pl.store(kv_cache, norm_kv_t, [slot, 0])
+                    _copy_kr_chunk(qs_t, chunk_t, HCKV)
+                    pl.load(sn_t, rope_sin, [token_row, 0])
+                    pl.load(cs_t, rope_cos, [token_row, 0])
+                    _rope_row(chunk_t, sn_t, cs_t, rorf_t, 0)
+                    _pack_chunk(rorf_t, chunkbf_t)
+                    pl.store(kr_cache, chunkbf_t, [slot, 0])
             pl.system.bar_all()
         if FuseQr:
             _query_fused_qr(rows_in_round, m_blocks, token_base, cq_base, c_q, w_uq_qr,
@@ -1235,28 +1250,33 @@ def _mla_prolog_v3(
         )
 
     x2, b, s = _flatten_tokens(token_x, "token_x")
-    sin2 = rope_sin.reshape(-1, rope_sin.shape[-1]).float().contiguous()
-    cos2 = rope_cos.reshape(-1, rope_cos.shape[-1]).float().contiguous()
+    sin2 = rope_sin.reshape(-1, rope_sin.shape[-1])
+    cos2 = rope_cos.reshape(-1, rope_cos.shape[-1])
     t = b * s
     if sin2.shape[0] != t or cos2.shape[0] != t:
         raise ValueError("rope_sin/rope_cos 行数须与 token 数一致")
-    gamma_cq_f32 = rmsnorm_gamma_cq.reshape(1, HCQ).float().contiguous()
-    gamma_ckv_f32 = rmsnorm_gamma_ckv.reshape(1, HCKV).float().contiguous()
-
     dev = token_x.device
-    if cache_mode == "PA_BSND":
+    if kv_cache.device != dev or kr_cache.device != dev:
+        raise ValueError("kv_cache 和 kr_cache 需与 token_x 位于同一设备")
+    kv_flat = _flatten_cache(kv_cache, HCKV, "kv_cache")
+    kr_flat = _flatten_cache(kr_cache, DR, "kr_cache")
+
+    paged_cache = cache_mode == "PA_BSND"
+    if paged_cache:
         if cache_index is None:
             raise ValueError("cache_mode=PA_BSND 需要 cache_index")
         if cache_index.dtype != torch.int64:
             raise TypeError("cache_index 需为 int64")
+        if cache_index.device != dev:
+            raise ValueError("cache_index 需与 token_x 位于同一设备")
+        if tuple(cache_index.shape) not in ((t,), (b, s)):
+            raise ValueError(f"cache_index 形状须为 {(t,)} 或 {(b, s)}")
         ci_flat = cache_index.reshape(t)
     elif cache_mode in ("BSND", "TND"):
-        ci_flat = torch.arange(t, dtype=torch.int64, device=dev)
+        if t > min(kv_flat.shape[0], kr_flat.shape[0]):
+            raise ValueError("kv_cache 和 kr_cache 均需容纳所有 token")
     else:
         raise ValueError(f"不支持 cache_mode={cache_mode}")
-
-    kv_flat = _flatten_cache(kv_cache, HCKV, "kv_cache")
-    kr_flat = _flatten_cache(kr_cache, DR, "kr_cache")
 
     m_phys = _pick_m(t)
     capacity = (t + m_phys - 1) // m_phys * m_phys
@@ -1269,6 +1289,12 @@ def _mla_prolog_v3(
     )
     if t == 0:
         return query, query_rope, query_norm, None, None
+
+    if not paged_cache:
+        # Keep the JIT tensor parameter; sequential specializations never read it.
+        ci_flat = torch.empty((1,), dtype=torch.int64, device=dev)
+    gamma_cq = rmsnorm_gamma_cq.reshape(1, HCQ).contiguous()
+    gamma_ckv = rmsnorm_gamma_ckv.reshape(1, HCKV).contiguous()
 
     round_rows = min(capacity, ROUND_ROWS)
     cq_raw = torch.empty((round_rows, HCQ), dtype=torch.float32, device=dev)
@@ -1311,6 +1337,7 @@ def _mla_prolog_v3(
             down_short_tail |= 2
     tiling = {
         "FuseQr": int(fuse_qr),
+        "PagedCache": int(paged_cache),
         "Schedule": schedule,
         "MRows": m_phys, "UpMRows": up_m_rows,
         "UpNGroup": up_n_group,
@@ -1321,7 +1348,7 @@ def _mla_prolog_v3(
     }
     mla_prolog_v3_kernel[None, _cube_workers(), tiling](
         x2, weight_dq, weight_dkv_kr,
-        gamma_cq_f32, gamma_ckv_f32, sin2, cos2,
+        gamma_cq, gamma_ckv, sin2.contiguous(), cos2.contiguous(),
         weight_uq_qr, weight_uk.reshape(NH * D, HCKV),
         cq_raw, dkv_raw, c_q, qcqr, qcqr_f32,
         qr_heads, kv_flat, kr_flat, ci_flat, query_flat, rope_flat,

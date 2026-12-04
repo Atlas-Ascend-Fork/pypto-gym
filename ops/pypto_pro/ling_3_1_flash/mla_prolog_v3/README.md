@@ -8,7 +8,7 @@
 
 ## 功能说明
 
-实现 MLA 的输入下投影、CQ/KV RMSNorm、query 上投影、逐头 UK 投影和 RoPE，并原地更新 KV/KR cache。使用一个混合 Cube/Vector `@pl.jit`；Python 包装仍可能启动输入转换等辅助任务。
+实现 MLA 的输入下投影、CQ/KV RMSNorm、query 上投影、逐头 UK 投影和 RoPE，并原地更新 KV/KR cache。算子发射一个混合 Cube/Vector `@pl.jit`。两路 gamma 和 sin/cos 以 BF16 传入 kernel，由 RMSNorm 和 RoPE 的 VF 转成 FP32 后计算。连续输入无需发射独立 Cast，非连续输入仍可能发生连续化拷贝。
 
 ```text
 CQ = qc_qr_scale × RMSNorm(x @ W_DQ, gamma_cq)
@@ -62,7 +62,7 @@ T 为 token 总数，三维输入时 T=B×S。固定 N=128、Hcq=1536、Hckv=512
 - 单次 JIT 在设备端按最多 2560 个 token 分轮。关闭 `query_norm` 时，临时工作区容量不超过 388.125 MiB。
 
 - `T=0` 返回空输出，且保持缓存原值。
-- 各张量放在同一设备上。多维缓存展平后须与输入共享存储。PA_BSND 的索引须在展平缓存范围内，BSND/TND 须为所有 token 提供足够的缓存行。
+- 各张量放在同一设备上。多维缓存展平后须与输入共享存储。PA_BSND 中，负索引或超出任一缓存容量的索引会跳过该 token 的 KV 和 KR 写回，Query 仍正常返回。一次调用内有效槽位须唯一。BSND/TND 的两份缓存均须容纳所有 token，kernel 直接用全局 token 行号写回。
 - 当前实现支持非量化 BF16 和 PA_BSND、BSND、TND 三种缓存模式，RoPE 维度固定为 64。
 - 运行需要支持三路 FRACTAL_NZ 权重分窗直读的 PyPTO-Pro。当前测试使用已具备该能力的 CANN 9.2.0 安装。
 
@@ -155,4 +155,4 @@ python -m pytest tests/ops/pypto_pro/ling_3_1_flash/mla_prolog_v3 --mode jit -q
 python tests/ops/pypto_pro/ling_3_1_flash/mla_prolog_v3/test_mla_prolog_v3.py
 ```
 
-pytest 默认执行 PA_BSND 尾块守门用例。其余用例保留了三种缓存布局、分块边界、跨轮尾块、Split-M 和 QR 片上融合等覆盖，并在当前版本标记为跳过。直接运行脚本会执行六个代表性用例。
+pytest 默认运行 PA_BSND 尾块用例（T=112、113）。其他缓存布局、跨轮写回和显式上投影用例仍可按需单独验证。直接运行脚本会执行六个代表性用例。
