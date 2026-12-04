@@ -22,7 +22,7 @@ By submitting a Pull Request, you confirm that you have the right to contribute 
 3. 在 `tests/ops/` 下新建同名子目录，添加 `test_*.py` 测试文件
 4. 测试用例需包含：
    - 正确性验证（与 torch golden 实现对比，精度容差参考 benchmark 配置）
-   - SoC 兼容性标注：`@pytest.mark.soc("950")`（910B/910C）或 `@pytest.mark.soc("910")`（910A）
+   - SoC 兼容性标注：`@pytest.mark.soc("950")`用于Ascend 950系列，`@pytest.mark.soc("910")`用于910系列（包括910B/910C）。同时支持两类目标时使用`@pytest.mark.soc("910", "950")`。收集器默认将未标注的用例视为仅支持`"910"`；请按实际支持范围标注，以免用例被静默剔除。
    - 多卡需求标注（如需）：`@pytest.mark.world_size(N)`
 5. 编写 `README.md`，包含：
    - 算子功能描述和数学公式
