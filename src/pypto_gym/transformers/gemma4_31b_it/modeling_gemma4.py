@@ -995,7 +995,7 @@ def apply_multidimensional_rope(
             If position_ids.ndim + 2 == x.ndim, then this function passes through to `apply_rotary_pos_emb()`.
             Otherwise, position_ids is used to split the inputs, x, into multiple pieces, where each piece is fed to
             `apply_rotary_pos_emb()`, and then concatenated back together.
-        unsqueeze_dim (`int`, *optional*, defaults to 1):
+        unsqueeze_dim (`int`, *optional*, defaults to 2):
             The 'unsqueeze_dim' argument specifies the dimension along which to unsqueeze cos[position_ids] and
             sin[position_ids] so that they can be properly broadcasted to the dimensions of q and k. For example, note
             that cos[position_ids] and sin[position_ids] have the shape [batch_size, seq_len, head_dim]. Then, if q and
