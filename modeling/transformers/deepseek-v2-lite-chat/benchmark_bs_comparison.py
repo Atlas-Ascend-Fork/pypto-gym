@@ -82,9 +82,9 @@ def run_test(use_kv_fusion, output_length, prompt, device=7):
         }
     
     # 提取性能指标（更宽松的正则）
-    throughput_match = re.search(r'吞吐量.*?([\d.]+).*?tokens/s', output)
-    inference_match = re.search(r'推理耗时.*?([\d.]+).*?s', output)
-    tokens_match = re.search(r'生成token数.*?(\d+)', output)
+    throughput_match = re.search(r'(?:吞吐量|throughput).*?([\d.]+).*?tokens/s', output, re.IGNORECASE)
+    inference_match = re.search(r'(?:推理耗时|inference time).*?([\d.]+).*?s', output, re.IGNORECASE)
+    tokens_match = re.search(r'(?:生成token数|generated tokens).*?(\d+)', output, re.IGNORECASE)
     
     if throughput_match and inference_match and tokens_match:
         throughput = float(throughput_match.group(1))
