@@ -269,9 +269,11 @@ def main(argv=None) -> int:
     else:
         LOGGER.info("   WARNING: no tile operations found in the emitted source")
 
+    # Old logs in a reused build directory do not describe this compilation.
     log = "\n".join(
         p.read_text(encoding="utf-8", errors="replace")
         for p in newest.parent.glob("*.log")
+        if p.stat().st_mtime >= started_at
     )
     haystack = err_text + log
     if any(m in haystack for m in _TOOLCHAIN_MARKERS):
