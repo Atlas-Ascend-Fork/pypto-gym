@@ -108,14 +108,20 @@ def _make_case(device, b, s, m_h=4, h=1280, de=512, dtype=torch.bfloat16, seed=4
 # Core case runner: kernel vs benchmark vs FP64 golden
 # ═══════════════════════════════════════════════════════════════════
 
-def run_engram_forward_case(b, s, m_h=4, h=1280, de=512, seed=42):
-    """Run one case. Returns dict of per-output PASS/FAIL booleans."""
+def run_engram_forward_case(b, s, m_h=4, h=1280, de=512, seed=42,
+                            return_cache=True):
+    """Run one case. Returns dict of per-output PASS/FAIL booleans.
+
+    return_cache=False exercises the inference path (TilingKey CacheMode=0):
+    the wrapper returns None placeholders for the 4 caches, so only value_out
+    is compared (mirrors the omni-ops ST).
+    """
     device = _get_device()
 
     inputs = _make_case(device, b, s, m_h, h, de, seed=seed)
 
     # Kernel
-    npu_outputs = engram_forward_wrapper(*inputs)
+    npu_outputs = engram_forward_wrapper(*inputs, return_cache=return_cache)
 
     # Benchmark: same inputs at low-precision dtype
     with torch.no_grad():
@@ -133,6 +139,8 @@ def run_engram_forward_case(b, s, m_h=4, h=1280, de=512, seed=42):
     for name, nt, bt, gt in zip(
         FORWARD_NAMES, npu_outputs, benchmark_outputs, golden_outputs
     ):
+        if nt is None:  # return_cache=False: cache outputs are None placeholders
+            continue
         result, mare, mere, rmse, small_value = _compare(nt, bt, gt)
         log.info(
             f"  {name:30s} MARE={mare:.4f} MERE={mere:.4f} "
@@ -147,20 +155,25 @@ def run_engram_forward_case(b, s, m_h=4, h=1280, de=512, seed=42):
 # Test case matrix
 # ═══════════════════════════════════════════════════════════════════
 
+# Shapes mirror the omni-ops develop ST (tests/st/test_ai_infra_engram_proj_gate.py):
+#   b1_s4096_h1536_de640 (with/without cache), b1_s4099_h2048_de1280 (with/without cache).
 CASES = [
-    pytest.param(1, 512, 4, 1280, 512, id="b1_s512_mhc4_hiddensize1280_dime512"),
-    pytest.param(16, 512, 4, 2560, 512, id="b16_s512_mhc4_hiddensize2560_dime512"),
-    pytest.param(1, 127, 4, 1280, 1024, id="b1_s127_mhc4_hiddensize1280_dime1024"),
-    pytest.param(1, 1023, 4, 2560, 1024, id="b1_s1023_mhc4_hiddensize2560_dime1024"),
-    pytest.param(5, 513, 16, 2560, 512, id="b5_s513_mhc16_hiddensize2560_dime512"),
+    pytest.param(1, 4096, 4, 1536, 640, True,
+                 id="b1_s4096_mhc4_hiddensize1536_dime640_with_cache"),
+    pytest.param(1, 4096, 4, 1536, 640, False,
+                 id="b1_s4096_mhc4_hiddensize1536_dime640_no_cache"),
+    pytest.param(1, 4099, 4, 2048, 1280, True,
+                 id="b1_s4099_mhc4_hiddensize2048_dime1280_with_cache"),
+    pytest.param(1, 4099, 4, 2048, 1280, False,
+                 id="b1_s4099_mhc4_hiddensize2048_dime1280_no_cache"),
 ]
 
 
 @pytest.mark.soc("950")
-@pytest.mark.parametrize("b,s,m_h,h,de", CASES)
-def test_engram_forward_pypto_pro(b, s, m_h, h, de):
+@pytest.mark.parametrize("b,s,m_h,h,de,return_cache", CASES)
+def test_engram_forward_pypto_pro(b, s, m_h, h, de, return_cache):
     """Precision Standard 2.1 three-way comparison for all 5 outputs."""
-    results = run_engram_forward_case(b, s, m_h, h, de)
+    results = run_engram_forward_case(b, s, m_h, h, de, return_cache=return_cache)
     failed = [n for n, ok in results.items() if not ok]
     assert not failed, f"Precision check failed for: {failed}"
     log.info("[PRECISION_PASS]")
@@ -173,10 +186,11 @@ def test_engram_forward_pypto_pro(b, s, m_h, h, de):
 def main():
     all_pass = True
     for case in CASES:
-        b, s, m_h, h, de = case.values
+        b, s, m_h, h, de, return_cache = case.values
         name = case.id
         try:
-            results = run_engram_forward_case(b, s, m_h, h, de)
+            results = run_engram_forward_case(b, s, m_h, h, de,
+                                              return_cache=return_cache)
             ok = all(results.values())
         except Exception as exc:
             log.info("  EXCEPTION in %s: %s", name, exc)

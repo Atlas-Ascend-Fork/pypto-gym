@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # coding: utf-8
-# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd.
+# Copyright (c) 2026 Huawei Technologies Co., Ltd. All rights reserved.
 # This program is free software, you can redistribute it and/or modify it under the terms and conditions of
 # CANN Open Software License Agreement Version 2.0 (the "License").
 # Please refer to the License for details. You may not use this file except in compliance with the License.
@@ -9,9 +9,10 @@
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
 """
-Engram Backward PyPTO Kernel Implementation (Multi-Head, MHC)
+Engram Grad PyPTO Kernel Implementation (Multi-Head, MHC).
 
 多头 (m heads) Engram 反向算子: bs 合轴 + 逐头 RMSNorm 融合反传 + matmul BF16 分派。
+对应前向算子 engram_forward_wrapper (engram_forward_impl) 的反向传播。
 BF16 输入/输出, FP32 中间累加 (atomic_add 进 FP32 acc, 末尾降 BF16)。
 
 反向两条主路径:
@@ -173,7 +174,7 @@ def engram_backward_kernel(
             pypto.atomic_add(grad_gamma_query_sum, [0, 0], grad_gamma_q_acc)
 
             pypto.set_semantic_label("key_linear_bwd")
-            pypto.set_cube_tile_shapes([128, 128], [128, 256], [128, 128])  
+            pypto.set_cube_tile_shapes([128, 128], [128, 256], [128, 128])
             embeddings = embeddings_in[bs_idx:bs_idx + tile]
             grad_embeddings_key = pypto.matmul(grad_key_bf16, weight_key_in[m_idx], pypto.DT_FP32, b_trans=True)
             grad_weight_key = pypto.matmul(embeddings, grad_key_bf16, pypto.DT_FP32, a_trans=True)
@@ -208,95 +209,97 @@ def engram_backward_kernel(
 
 
 def engram_backward_wrapper(
-    grad_out_in,        # [b, s, m, h] BF16
-    hidden_states_in,   # [b, s, m, h] BF16
-    embeddings_in,      # [b, s, de]   BF16
-    weight_key_in,      # [m, de, h]   BF16
-    weight_value_in,    # [de, h]      BF16
-    gamma_key_in,       # [m, h]       BF16
-    gamma_query_in,     # [m, h]       BF16
-    score_cache_in,     # [b, s, m]    FP32
-    gate_cache_in,      # [b, s, m]    FP32
-    key_cache_in,       # [b, s, m, h] BF16
-    value_cache_in,     # [b, s, h]    BF16
+    grad_out,        # [b, s, m, h] BF16
+    hidden_states,   # [b, s, m, h] BF16
+    embeddings,      # [b, s, de]   BF16
+    weight_key,      # [m, de, h]   BF16
+    weight_value,    # [de, h]      BF16
+    gamma_key,       # [m, h]       BF16
+    gamma_query,     # [m, h]       BF16
+    score_cache,     # [b, s, m]    FP32
+    gate_cache,      # [b, s, m]    FP32
+    key_cache,       # [b, s, m, h] BF16
+    value_cache,     # [b, s, h]    BF16
     clamp_value=1e-6,
     eps=1e-6,
 ):
     """
     Inputs:
-      grad_out_in,        [b, s, m, h]  BF16
-      hidden_states_in,   [b, s, m, h]  BF16
-      embeddings_in,      [b, s, de]    BF16
-      weight_key_in,      [m, de, h]    BF16
-      weight_value_in,    [de, h]       BF16
-      gamma_key_in,       [m, h]        BF16
-      gamma_query_in,     [m, h]        BF16
-      score_cache_in,     [b, s, m, 1]  FP32
-      gate_cache_in,      [b, s, m, 1]  FP32
-      key_cache_in,       [b, s, m, h]  BF16
-      value_cache_in,     [b, s, h]     BF16
+      grad_out,        [b, s, m, h]  BF16
+      hidden_states,   [b, s, m, h]  BF16
+      embeddings,      [b, s, de]    BF16
+      weight_key,      [m, de, h]    BF16
+      weight_value,    [de, h]       BF16
+      gamma_key,       [m, h]        BF16
+      gamma_query,     [m, h]        BF16
+      score_cache,     [b, s, m, 1]  FP32
+      gate_cache,      [b, s, m, 1]  FP32
+      key_cache,       [b, s, m, h]  BF16
+      value_cache,     [b, s, h]     BF16
 
     Returns:
-      grad_hidden_out:         [b, s, m, h]  BF16
-      grad_embeddings_out:     [b, s, de]    BF16
-      grad_weight_key_out:     [m, de, h]    BF16
-      grad_weight_value_out:   [de, h]       BF16
-      grad_gamma_key_out:      [m, h]        BF16
-      grad_gamma_query_out:    [m, h]        BF16
+      grad_hidden:         [b, s, m, h]  BF16
+      grad_embeddings:     [b, s, de]    BF16
+      grad_weight_key:     [m, de, h]    BF16
+      grad_weight_value:   [de, h]       BF16
+      grad_gamma_key:      [m, h]        BF16
+      grad_gamma_query:    [m, h]        BF16
     """
-    # ── 输入校验: 拦截空 tensor 和非连续 tensor ──
-    for name, t in (("grad_out_in", grad_out_in),
-                    ("hidden_states_in", hidden_states_in),
-                    ("embeddings_in", embeddings_in),
-                    ("weight_key_in", weight_key_in),
-                    ("weight_value_in", weight_value_in),
-                    ("gamma_key_in", gamma_key_in),
-                    ("gamma_query_in", gamma_query_in),
-                    ("score_cache_in", score_cache_in),
-                    ("gate_cache_in", gate_cache_in),
-                    ("key_cache_in", key_cache_in),
-                    ("value_cache_in", value_cache_in)):
+    # ── 输入校验: 过滤空 tensor 和非连续 tensor ──
+    for name, t in (("grad_out", grad_out),
+                    ("hidden_states", hidden_states),
+                    ("embeddings", embeddings),
+                    ("weight_key", weight_key),
+                    ("weight_value", weight_value),
+                    ("gamma_key", gamma_key),
+                    ("gamma_query", gamma_query),
+                    ("score_cache", score_cache),
+                    ("gate_cache", gate_cache),
+                    ("key_cache", key_cache),
+                    ("value_cache", value_cache)):
         if t.numel() == 0:
-            raise ValueError(f"engram_backward: input '{name}' must not be empty, got shape {tuple(t.shape)}")
+            raise ValueError(f"engram_backward_wrapper: input '{name}' must not be empty, "
+                             f"got shape {tuple(t.shape)}")
         if not t.is_contiguous():
-            raise ValueError(f"engram_backward: input '{name}' must be contiguous, got shape {tuple(t.shape)}")
+            raise ValueError(f"engram_backward_wrapper: input '{name}' must be contiguous, "
+                             f"got shape {tuple(t.shape)}")
 
-    b, s, m, h = hidden_states_in.shape
-    de = embeddings_in.shape[-1]
-    device = grad_out_in.device
-    grad_hidden_out = torch.zeros([b * s, m, h], dtype=torch.bfloat16, device=device)
-    grad_embeddings_out = torch.zeros([b * s, de], dtype=torch.bfloat16, device=device)
+    b, s, m, h = hidden_states.shape
+    de = embeddings.shape[-1]
+    device = grad_out.device
+    grad_hidden = torch.zeros([b * s, m, h], dtype=torch.bfloat16, device=device)
+    grad_embeddings = torch.zeros([b * s, de], dtype=torch.bfloat16, device=device)
     grad_embeddings_acc = torch.zeros([b * s, de], dtype=torch.float32, device=device)
     grad_value_acc = torch.zeros([b * s, h], dtype=torch.float32, device=device)
-    grad_weight_key_out = torch.zeros_like(weight_key_in)
-    grad_weight_value_out = torch.zeros_like(weight_value_in)
-    grad_gamma_key_out = torch.zeros_like(gamma_key_in)
-    grad_gamma_query_out = torch.zeros_like(gamma_query_in)
+    grad_weight_key = torch.zeros_like(weight_key)
+    grad_weight_value = torch.zeros_like(weight_value)
+    grad_gamma_key = torch.zeros_like(gamma_key)
+    grad_gamma_query = torch.zeros_like(gamma_query)
 
     engram_backward_kernel(
-        grad_out_in.reshape(b * s, m, h),
-        hidden_states_in.reshape(b * s, m, h),
-        embeddings_in.reshape(b * s, de),
-        weight_key_in, weight_value_in, gamma_key_in, gamma_query_in,
-        key_cache_in.reshape(b * s, m, h),
-        value_cache_in.reshape(b * s, h),
-        gate_cache_in.reshape(b * s, m),
-        score_cache_in.reshape(b * s, m),
+        grad_out.reshape(b * s, m, h),
+        hidden_states.reshape(b * s, m, h),
+        embeddings.reshape(b * s, de),
+        weight_key, weight_value, gamma_key, gamma_query,
+        key_cache.reshape(b * s, m, h),
+        value_cache.reshape(b * s, h),
+        gate_cache.reshape(b * s, m),
+        score_cache.reshape(b * s, m),
         grad_embeddings_acc,
         grad_value_acc,
-        grad_hidden_out.reshape(b * s, m, h),
-        grad_embeddings_out.reshape(b * s, de),
-        grad_weight_key_out,
-        grad_weight_value_out,
-        grad_gamma_key_out,
-        grad_gamma_query_out,
+        grad_hidden.reshape(b * s, m, h),
+        grad_embeddings.reshape(b * s, de),
+        grad_weight_key,
+        grad_weight_value,
+        grad_gamma_key,
+        grad_gamma_query,
         clamp_value,
         eps,
     )
 
-    return (grad_hidden_out.reshape(b, s, m, h),
-            grad_embeddings_out.reshape(b, s, de),
-            grad_weight_key_out,
-            grad_weight_value_out,
-            grad_gamma_key_out,
-            grad_gamma_query_out)
+    return (grad_hidden.reshape(b, s, m, h),
+            grad_embeddings.reshape(b, s, de),
+            grad_weight_key,
+            grad_weight_value,
+            grad_gamma_key,
+            grad_gamma_query)

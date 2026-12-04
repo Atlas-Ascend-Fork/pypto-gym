@@ -152,12 +152,13 @@ def run_engram_backward_case(b, s, m_h=4, h=1280, de=512):
 # Test case matrix: (id, b, s, m_h, h, de)
 # ═══════════════════════════════════════════════════════════════════
 
+# Shapes mirror the omni-ops develop ST (tests/st/test_ai_infra_engram_proj_gate_grad.py):
+#   b1_s4096_h1536_de640, b1_s4099_h2048_de1280.
 CASES = [
-    pytest.param(1, 512, 4, 1280, 512, id="b1_s512_mhc4_hiddensize1280_dime512"),
-    pytest.param(16, 512, 4, 2560, 512, id="b16_s512_mhc4_hiddensize2560_dime512"),
-    pytest.param(1, 127, 4, 1280, 1024, id="b1_s127_mhc4_hiddensize1280_dime1024"),
-    pytest.param(1, 1023, 4, 2560, 1024, id="b1_s1023_mhc4_hiddensize2560_dime1024"),
-    pytest.param(5, 513, 16, 2560, 512, id="b5_s513_mhc16_hiddensize2560_dime512"),
+    pytest.param(1, 4096, 4, 1536, 640,
+                 id="b1_s4096_mhc4_hiddensize1536_dime640"),
+    pytest.param(1, 4099, 4, 2048, 1280,
+                 id="b1_s4099_mhc4_hiddensize2048_dime1280"),
 ]
 
 
