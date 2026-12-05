@@ -60,9 +60,9 @@ with open('${PYPTO_REPORT}') as f:
 
 def pct(a, b):
     if b == 0: return 'N/A'
-    return f"{((a-b)/b*100):+.1f}%"
+    return f\"{((a-b)/b*100):+.1f}%\"
 
-print(f"{'指标':<24} {'Baseline':>12} {'PyPTO':>12} {'Diff':>10}")
+print(f\"{'指标':<24} {'Baseline':>12} {'PyPTO':>12} {'Diff':>10}\")
 print('-' * 60)
 fields = [
     ('model_load_s',         '模型加载 (s)'),
