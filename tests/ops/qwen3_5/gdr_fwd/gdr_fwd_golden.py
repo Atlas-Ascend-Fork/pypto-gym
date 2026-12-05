@@ -811,11 +811,11 @@ def _validate():
     def _expect(exc_type, fn, label):
         try:
             fn()
-        except exc:
-            logging.info(f"  {label} -> {exc.__name__} ... PASS")
+        except exc_type:
+            logging.info(f"  {label} -> {exc_type.__name__} ... PASS")
             return True
         except Exception as e:            # noqa: BLE001
-            logging.info(f"  {label} -> 期望 {exc.__name__}，实际 {type(e).__name__} ... FAIL")
+            logging.info(f"  {label} -> 期望 {exc_type.__name__}，实际 {type(e).__name__} ... FAIL")
             return False
         logging.info(f"  {label} -> 未抛异常 ... FAIL")
         return False

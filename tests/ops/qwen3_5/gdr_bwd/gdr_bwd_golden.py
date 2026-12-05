@@ -961,7 +961,7 @@ def make_inputs(batch=2, seq_len=128, n_heads=2, d_head=64, d_value=64, hv=None,
 
     out = dict(
         q=_cast(q), k=_cast(k), v=_cast(v), g=g.float(), beta=_cast(beta), a_mat=a_mat,
-        scale=d_head ** -0.5, initial_state=initial_state.float(), do=cast(do),
+        scale=d_head ** -0.5, initial_state=initial_state.float(), do=_cast(do),
         dht=dht.float(), chunk_size=bt,
     )
     if with_gate:
