@@ -154,4 +154,5 @@ def _print_summary(abnormal_count, nan_count, exceed_tolerance_count, total_elem
     logging.info(f"Anomalous elements: {abnormal_count}")
     logging.info(f"  - NaN count: {nan_count}")
     logging.info(f"  - Exceeds tolerance count: {exceed_tolerance_count}")
-    logging.info(f"Anomaly ratio: {abnormal_count / total_elements * 100:.4f}%")
+    anomaly_ratio = abnormal_count / total_elements * 100 if total_elements else 0.0
+    logging.info(f"Anomaly ratio: {anomaly_ratio:.4f}%")
