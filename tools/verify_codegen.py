@@ -126,6 +126,9 @@ def make_args(kernel, rows: int, cols: int) -> list:
     Only rank and dtype matter for compilation; extents are free. The raw
     annotation is printed for any parameter that cannot be read, so a parsing
     failure is diagnosable without another round trip.
+
+    A literal leading 1 keeps two-dimensional row vectors narrow; it must
+    not collapse a higher-rank annotation into a two-dimensional argument.
     """
     fn = kernel_function(kernel)
     args = []
@@ -148,7 +151,7 @@ def make_args(kernel, rows: int, cols: int) -> list:
         rank = len(entries) or 2
         if rank == 1:
             shape = (cols,)
-        elif entries and entries[0] == "1":
+        elif rank == 2 and entries and entries[0] == "1":
             shape = (1, cols)
         else:
             shape = (rows, cols) if rank == 2 else (1,) * (rank - 2) + (rows, cols)
