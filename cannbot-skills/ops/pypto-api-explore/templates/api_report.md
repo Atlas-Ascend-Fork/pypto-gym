@@ -131,9 +131,9 @@ feasibility: {feasibility}
 
 | 信息 | 文档路径 |
 |------|----------|
-| API 存在性 | `https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/api/operation/index.md` |
-| {api} 文档 | `https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/api/operation/pypto-{api}.md` |
-| 入口约束 | `https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/api/others/pypto-from_torch.md` |
+| API 存在性 | `https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/api/tensor_api/operation/index.md` |
+| {api} 文档 | `https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/api/tensor_api/operation/pypto-{api}.md` |
+| 入口约束 | `https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/api/tensor_api/others/pypto-from_torch.md` |
 | 参考实现 | `pypto-docs-search` 命中的 算子参考实现路径（如有） |
 
 ---

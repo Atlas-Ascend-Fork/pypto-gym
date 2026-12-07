@@ -126,7 +126,7 @@ Production wrapper ABI policy: `<op>_module<suffix_k>_wrapper(...)` exposes only
 ## Tooling used directly
 
 - **Doc lookup** (资料获取统一使用 skill `pypto-docs-search`：按需搜索算子 API 文档、参考实现与 golden；1:1 命名约定 — `pypto.amax` → `pypto-amax.md`，共 117 个):
-  - 已知 op → 用 `pypto-docs-search` 搜索该 op 的 API 文档 `pypto-<op>.md`；已知具体文档也可直接读 raw URL `https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/api/operation/pypto-<op>.md`
+  - 已知 op → 用 `pypto-docs-search` 搜索该 op 的 API 文档 `pypto-<op>.md`；已知具体文档也可直接读 raw URL `https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/api/tensor_api/operation/pypto-<op>.md`
   - 关键词 / 约束检索 → 用 `pypto-docs-search` 搜索关键词（如 `32-byte alignment`）定位相关 API 文档
   - 文件清单 / 概览 → 用 `pypto-docs-search` 搜索 op，或搜索 API operation 索引
 - **Script**: `python3 ../skills/pypto-op-review/scripts/extract_pypto_calls.py <kernel.py>`

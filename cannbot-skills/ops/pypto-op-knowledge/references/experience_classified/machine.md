@@ -323,7 +323,7 @@ for b_idx in pypto.loop(M, name="attention"):
 
 ## 11. F76005: STITCH_HANDLE_INDEX_OUT_OF_RANGE — 跨 loop 中间 buffer stitch 编码器溢出
 
-**触发场景**：两个 `pypto.loop` 通过中间 buffer 连接（第一个 loop 写入 buffer，第二个 loop 读取），stitch 编码器的 handle index 超出上限。PyPTO 文档未覆盖此错误码；`https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/trouble_shooting/machine.md` 仅在性能分析上下文中提及 `stitch_function_max_num` 和 workspace 内存。
+**触发场景**：两个 `pypto.loop` 通过中间 buffer 连接（第一个 loop 写入 buffer，第二个 loop 读取），stitch 编码器的 handle index 超出上限。PyPTO 文档未覆盖此错误码；`https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/guide/appendix/trouble_shooting/machine.md` 仅在性能分析上下文中提及 `stitch_function_max_num` 和 workspace 内存。
 
 **错误关键词**：`F76005 STITCH_HANDLE_INDEX_OUT_OF_RANGE at operationIndex=N` + SIGABRT
 

@@ -165,4 +165,4 @@ def your_kernel(...)
 ## 参考资料
 
 - PyPTO API: `https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/api/`
-- pass_verify_save API: `https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/api/others/pypto-pass_verify_save.md`
+- pass_verify_save API: `https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/api/tensor_api/others/pypto-pass_verify_save.md`

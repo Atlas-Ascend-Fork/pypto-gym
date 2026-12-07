@@ -65,7 +65,7 @@ python3 ../pypto-op-review/scripts/extract_pypto_calls.py custom/<operator_name>
 
 For call sites in the suspected region (or from index 1 upward if the fault is unknown):
 
-1. Map `pypto.<name>` → `https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/api/operation/pypto-<name>.md` or `https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/api/config/...`.
+1. Map `pypto.<name>` → `https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/api/tensor_api/operation/pypto-<name>.md` or `https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/api/tensor_api/config/...`.
 2. Confirm dtype, shape/axes, tile config, transpose flags, and write-back rules match the doc for that line.
 3. Record mismatches in the memory with line number from Step 0.
 

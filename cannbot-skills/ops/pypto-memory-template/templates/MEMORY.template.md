@@ -96,7 +96,7 @@ Each time the `pypto-op-lint` PostToolUse hook returns `decision: block` on a `m
 
 ## Vector tile config
 
-- **`pypto.set_vec_tile_shapes`:** use tile dimensions as required by **`https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/api/config/pypto-set_vec_tile_shapes.md`** — see **skill `pypto-op-develop`'s `references/pypto-kernel-design-format.md`** §11c.
+- **`pypto.set_vec_tile_shapes`:** use tile dimensions as required by **`https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/api/tensor_api/config/pypto-set_vec_tile_shapes.md`** — see **skill `pypto-op-develop`'s `references/pypto-kernel-design-format.md`** §11c.
 
 ## API map
 

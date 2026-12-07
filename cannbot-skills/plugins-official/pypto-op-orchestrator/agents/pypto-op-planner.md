@@ -41,7 +41,7 @@ API map has zero `unsupported` rows, OR each unsupported row has a documented wo
 
 资料获取统一使用 skill `pypto-docs-search`：按需搜索算子 API 文档、参考实现与 golden 等文件/目录/内容。PyPTO op 文档遵循严格的 1:1 命名约定 —— `pypto.amax` 对应 `pypto-amax.md`（共 117 个）。
 
-- **已知 op 名（最常见）** → 用 `pypto-docs-search` 搜索该 op 的 API 文档 `pypto-<op>.md`（如 `pypto-amax.md`、`pypto-matmul.md`、`pypto-view.md`）；已知具体文档也可直接读 raw URL `https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/api/operation/pypto-<op>.md`
+- **已知 op 名（最常见）** → 用 `pypto-docs-search` 搜索该 op 的 API 文档 `pypto-<op>.md`（如 `pypto-amax.md`、`pypto-matmul.md`、`pypto-view.md`）；已知具体文档也可直接读 raw URL `https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/api/tensor_api/operation/pypto-<op>.md`
 - **关键词 / 约束检索** → 用 `pypto-docs-search` 搜索关键词（如 `32-byte alignment`）定位相关 API 文档
 - **分类浏览 / 未知 op** → 用 `pypto-docs-search` 搜索 op，或搜索 API operation 索引
 

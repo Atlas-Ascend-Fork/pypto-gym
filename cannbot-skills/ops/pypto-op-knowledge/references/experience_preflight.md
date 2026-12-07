@@ -54,7 +54,7 @@
 ### 3b. API 文档 + DEBUG_GUIDEBOOK（补缺口，去重 3a）
 
 **source**：
-- 操作集中每个 API 对应 `https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/api/operation/pypto-{name}.md`
+- 操作集中每个 API 对应 `https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/api/tensor_api/operation/pypto-{name}.md`
 - `../../pypto-general-debug/references/DEBUG_GUIDEBOOK.md` fingerprint 索引 → 命中的 leaf 文件
 
 | fingerprint | leaf 文件 |

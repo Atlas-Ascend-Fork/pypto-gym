@@ -13,7 +13,7 @@
 ## 1. First actions (always)
 
 1. **Capture the full message** — stderr, Python traceback, and any **`pypto-log*.log`** / device log lines. Search for `Errcode`, `ErrCode`, `F` + digits, `aicore`.
-2. **Route the error code** — read `https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/trouble_shooting/README.md` and open the component doc for that prefix (e.g. FUNCTION / `https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/trouble_shooting/function.md` for many `F2xxxx`-style codes). For **`F21004`** / **`REGISTER_COPY`** / invalid vector tile, see **§4** below first.
+2. **Route the error code** — read `https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/guide/appendix/trouble_shooting/README.md` and open the component doc for that prefix (e.g. FUNCTION / `https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/guide/appendix/trouble_shooting/function.md` for many `F2xxxx`-style codes). For **`F21004`** / **`REGISTER_COPY`** / invalid vector tile, see **§4** below first.
 3. **Append to `custom/<operator_name>/MEMORY.md` → Development & debug log** — what failed, command, hypothesis, next step. No empty "stopped" endings.
 
 ---
@@ -83,7 +83,7 @@ If the op uses `pypto.loop` and you suspect an iteration-dependent failure, also
 
 Once the relevant ERROR block is isolated (usually 20–50 lines, not 10 MB):
 
-- If the code starts with `F2xxxx`: route via `https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/trouble_shooting/function.md` → see **§4** if it is `F21004`.
+- If the code starts with `F2xxxx`: route via `https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/guide/appendix/trouble_shooting/function.md` → see **§4** if it is `F21004`.
 - If the code starts with `F4` / `F5`: **pass / compile error** — see §3a.
 - If the run **completed cleanly** but outputs are wrong and **no ERROR line appears even at `LOG_LEVEL=0`**: this is a **true silent precision / correctness failure**. Proceed to §3 (narrow blast radius) and §9 lookup.
 
@@ -114,7 +114,7 @@ This preserves the search trail for future bisection and for the verification ha
 ### 3a. Layout CI and pass regressions (quick pointers)
 
 - **Layout / loops:** layout and structure rules are enforced automatically by the pypto-op-lint hooks (on file write and at the phase / stage gates) — there is no separate layout script to run. A lint **FAIL** means fix memory / `test_<op>.py` / staged naming (OL44 etc.) **or** remove the Python loop in kernel code — express that iteration with **`pypto.loop`** in **`_your_op_kernel_impl`** / the JIT kernel. Host wrapper kernel-driving `for ... in range(...)` is **OL45**; `while` or non-range Python `for` inside the JIT graph is **OL57** — both per **skill `pypto-orchestration-manual`'s `../../pypto-orchestration-manual/references/rules.md`** Prohibition B / rule 18.
-- **Pass / compile failure right after a graph edit:** If logs show **PASS**-range codes (**`F4` / `F5`**, see **`https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/trouble_shooting/README.md`** → **`pass.md`**), **bisect** the PyPTO graph (e.g. last known-good **staged** file vs current), and re-check API constraints by reading the op's API doc `pypto-<op>.md` (use `pypto-docs-search` to find it, or read the raw URL `https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/api/operation/pypto-<op>.md`) before large rewrites. Re-run **`extract_pypto_calls.py`** on the failing file to see whether a new op ordering triggered the pass.
+- **Pass / compile failure right after a graph edit:** If logs show **PASS**-range codes (**`F4` / `F5`**, see **`https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/guide/appendix/trouble_shooting/README.md`** → **`pass.md`**), **bisect** the PyPTO graph (e.g. last known-good **staged** file vs current), and re-check API constraints by reading the op's API doc `pypto-<op>.md` (use `pypto-docs-search` to find it, or read the raw URL `https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/api/tensor_api/operation/pypto-<op>.md`) before large rewrites. Re-run **`extract_pypto_calls.py`** on the failing file to see whether a new op ordering triggered the pass.
 
 ---
 
@@ -148,7 +148,7 @@ This preserves the search trail for future bisection and for the verification ha
 
 ### If it still fails
 
-- **Invalid args or zeros** — ensure all args are positive integers. Refer to **`https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/api/config/pypto-set_vec_tile_shapes.md`** for your PyPTO version's requirements (see **skill `pypto-orchestration-manual`'s `../../pypto-orchestration-manual/references/rules.md`** rule 16 / **skill `pypto-op-develop`'s `../../pypto-op-develop/references/pypto-kernel-design-format.md`** §11c).
+- **Invalid args or zeros** — ensure all args are positive integers. Refer to **`https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/api/tensor_api/config/pypto-set_vec_tile_shapes.md`** for your PyPTO version's requirements (see **skill `pypto-orchestration-manual`'s `../../pypto-orchestration-manual/references/rules.md`** rule 16 / **skill `pypto-op-develop`'s `../../pypto-op-develop/references/pypto-kernel-design-format.md`** §11c).
 - **Wrong order** — anything that **adds ops** (reshape, view, passes inserting copy) must run **after** **`set_vec_tile_shapes`** on that execution path.
 - **Symbolic / dynamic shapes** — ensure tile args resolve to **concrete positive integers** (see **`set_vec_tile_shapes`** + **`SymbolicScalar`** in `python/pypto/_controller.py` in your tree).
 
@@ -159,7 +159,7 @@ This preserves the search trail for future bisection and for the verification ha
 ## 6. Error-code quick reference (repo)
 
 - skill `pypto-op-develop`'s `../../pypto-op-develop/references/error-code-troubleshooting.md` — flow for `Errcode: Fxxxxx!`.
-- `https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/trouble_shooting/function.md` — e.g. **INVALID_VAL (0x21004)**, **UNKNOWN (0x3FFFF)**.
+- `https://raw.gitcode.com/cann/pypto/raw/master/docs/zh/guide/appendix/trouble_shooting/function.md` — e.g. **INVALID_VAL (0x21004)**, **UNKNOWN (0x3FFFF)**.
 - **F21004 / vec tile / `REGISTER_COPY`:** see **§4** above.
 
 ---
