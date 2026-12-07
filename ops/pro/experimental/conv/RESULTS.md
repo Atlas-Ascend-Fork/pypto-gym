@@ -1,6 +1,6 @@
 # Conv2D（PyPTO-Pro）结果记录
 
-对应实现：[op_kernel/conv2d.py](op_kernel/conv2d.py)。规格集与配置推导：[tests/test_conv2d.py](tests/test_conv2d.py)。接口与约束见 [README.md](README.md)，tile、地址表与边界推导见 [DESIGN.md](DESIGN.md)。
+对应实现：[op_kernel/conv2d.py](op_kernel/conv2d.py)。规格集与配置推导：[tests/ops/experimental/conv/test_conv2d.py](../../../../tests/ops/experimental/conv/test_conv2d.py)。接口与约束见 [README.md](README.md)，tile、地址表与边界推导见 [DESIGN.md](DESIGN.md)。
 
 本文全部数据都是本算子自身的实测值，最近一轮于 2026-11-28 在 `npu:0`（Ascend950PR，davinci0）按「性能结果」一节的协议采集，描述的是当前代码的行为。
 
