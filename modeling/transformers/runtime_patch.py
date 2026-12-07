@@ -145,6 +145,7 @@ def require_patch_sources(root_dir, spec):
 
 def create_patch_overlay(model_path, spec, output_dir, force=False, source_root=None):
     require_local_model_path(model_path)
+    model_path = os.path.realpath(model_path)
     root_dir = resolve_source_root(source_root)
     require_patch_sources(root_dir, spec)
     overlay_dir = prepare_output_dir(output_dir, force)

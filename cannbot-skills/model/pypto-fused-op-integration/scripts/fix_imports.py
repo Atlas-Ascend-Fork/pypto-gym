@@ -94,11 +94,17 @@ def _rewrite_relative_imports(content):
             next_index += 1
         if dot_count < 2 or next_index >= len(tokens):
             continue
-        if tokens[next_index].type != token.NAME:
+        following = tokens[next_index]
+        if following.type != token.NAME:
             continue
         start = _absolute_offset(line_offsets, first_dot.start)
         end = _absolute_offset(line_offsets, last_dot.end)
-        replacements.append((start, end, "transformers."))
+        replacement = "transformers."
+        if following.string == "import":
+            replacement = "transformers " if last_dot.end == following.start else "transformers"
+        if current.end == first_dot.start:
+            replacement = " " + replacement
+        replacements.append((start, end, replacement))
 
     return _apply_replacements(content, replacements)
 

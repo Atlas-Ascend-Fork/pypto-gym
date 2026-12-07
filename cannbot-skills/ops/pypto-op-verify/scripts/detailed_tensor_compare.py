@@ -153,6 +153,13 @@ def _build_result(tensor1, tensor2, options):
         return _non_elementwise_result(
             tensor1, tensor2, shape_match=True, all_close=True
         )
+    original1, original2 = tensor1, tensor2
+    dtypes = {original1.dtype, original2.dtype}
+    integer_dtypes = {torch.bool, torch.uint8, torch.int8, torch.int16, torch.int32, torch.int64}
+    wide_dtypes = {torch.int32, torch.int64, torch.float64}
+    compare_dtype = torch.float64 if dtypes & wide_dtypes else torch.float32
+    tensor1 = original1.to(compare_dtype)
+    tensor2 = original2.to(compare_dtype)
     finite_pair = torch.isfinite(tensor1) & torch.isfinite(tensor2)
     same_inf = (
         torch.isinf(tensor1)
@@ -163,13 +170,26 @@ def _build_result(tensor1, tensor2, options):
     safe_tensor1 = torch.where(finite_pair, tensor1, 0.0)
     safe_tensor2 = torch.where(finite_pair, tensor2, 0.0)
     finite_diff = torch.abs(safe_tensor1 - safe_tensor2)
+    if torch.int64 in dtypes and dtypes <= integer_dtypes:
+        integer1 = original1.to(torch.int64)
+        integer2 = original2.to(torch.int64)
+        same_sign = (integer1 < 0) == (integer2 < 0)
+        # Subtract same-sign integers before converting the difference to float64.
+        finite_diff[same_sign] = (integer1[same_sign] - integer2[same_sign]).abs().to(compare_dtype)
     diff = torch.where(invalid_mask, float("inf"), finite_diff)
     finite_relative = finite_diff / (torch.abs(safe_tensor2) + 1e-8)
+    tolerance = options.atol + options.rtol * torch.abs(safe_tensor2)
+    tolerance_mask = same_inf | (finite_pair & (finite_diff <= tolerance))
+    if torch.float64 in dtypes:
+        overflow = finite_pair & torch.isinf(finite_diff)
+        if overflow.any():
+            # Compare in half units when a finite pair's difference exceeds FP64.
+            half_expected = safe_tensor2[overflow] / 2
+            half_diff = (safe_tensor1[overflow] / 2 - half_expected).abs()
+            half_tol = options.atol / 2 + options.rtol * half_expected.abs()
+            tolerance_mask[overflow] = half_diff <= half_tol
+            finite_relative[overflow] = half_diff / (half_expected.abs() + 5e-9)
     relative_diff = torch.where(invalid_mask, float("inf"), finite_relative)
-    tolerance_mask = same_inf | (
-        finite_pair
-        & (finite_diff <= options.atol + options.rtol * torch.abs(safe_tensor2))
-    )
     outlier_mask = ~tolerance_mask
     outlier_count = outlier_mask.sum().item()
     outlier_diff = diff[outlier_mask]
@@ -193,7 +213,10 @@ def _build_result(tensor1, tensor2, options):
         "tolerance_mask": tolerance_mask,
         "diff_tensor": diff,
     }
-    result.update(_sorted_outliers(tensor1, tensor2, diff, relative_diff, outlier_mask))
+    # Keep exact integer values in the report and use indexable floats for FP8.
+    report1 = original1 if original1.dtype in integer_dtypes else tensor1
+    report2 = original2 if original2.dtype in integer_dtypes else tensor2
+    result.update(_sorted_outliers(report1, report2, diff, relative_diff, outlier_mask))
     return result
 
 
@@ -288,9 +311,7 @@ def detailed_tensor_compare(
         raise TypeError("multiple values for tensor name")
     tensor_name = tensor_name or name_alias or "tensor"
     resolved_options = _resolve_options(options, legacy_values, legacy_options)
-    normalized1 = tensor1.cpu().float()
-    normalized2 = tensor2.cpu().float()
-    result = _build_result(normalized1, normalized2, resolved_options)
+    result = _build_result(tensor1.cpu(), tensor2.cpu(), resolved_options)
     if resolved_options.verbose:
         _log_result(tensor_name, result, resolved_options)
     return result

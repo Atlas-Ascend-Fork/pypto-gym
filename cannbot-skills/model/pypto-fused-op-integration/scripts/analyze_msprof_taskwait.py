@@ -52,47 +52,88 @@ def find_op_summary(prof_dir: str) -> str:
 
 def load_csv(path):
     rows = []
-    with open(path) as f:
+    with open(path, encoding="utf-8-sig", newline="") as f:
         for row in csv.DictReader(f):
             rows.append(row)
     return rows
 
 
+def _task_time(row, column):
+    value = (row.get(column) or "").strip()
+    if value in ("", "N/A", "NA", "-"):
+        return None
+    try:
+        return float(value)
+    except ValueError as exc:
+        raise ValueError(f"Invalid {column}: {value!r}") from exc
+
+
+def _format_time(value, precision=1, unit="us"):
+    return "N/A" if value is None else f"{value:.{precision}f}{unit}"
+
+
+def _mean_available(values):
+    available = [value for value in values if value is not None]
+    return statistics.mean(available) if available else None
+
+
 def _compute_op_stats(rows):
-    """Iterate rows and compute total_wait, total_dur, per-op-type stats."""
-    total_wait = 0.0
-    total_dur = 0.0
-    op_stats = defaultdict(lambda: {"wait": 0.0, "dur": 0.0, "cnt": 0})
+    """Aggregate observed timings and calculate the wait ratio from paired measurements."""
+    op_stats = defaultdict(lambda: {"wait": 0.0, "dur": 0.0, "cnt": 0, "wait_count": 0, "dur_count": 0})
+    paired_wait = paired_duration = 0.0
+    paired_count = 0
     for row in rows:
-        wait = float(row.get("Task Wait Time(us)", 0) or 0)
-        dur = float(row.get("Task Duration(us)", 0) or 0)
-        op_type = row.get("OP Type", "Unknown")
-        total_wait += wait
-        total_dur += dur
-        op_stats[op_type]["wait"] += wait
-        op_stats[op_type]["dur"] += dur
-        op_stats[op_type]["cnt"] += 1
-    return total_wait, total_dur, op_stats
+        wait = _task_time(row, "Task Wait Time(us)")
+        duration = _task_time(row, "Task Duration(us)")
+        stats = op_stats[row.get("OP Type", "Unknown")]
+        stats["cnt"] += 1
+        if wait is not None:
+            stats["wait"] += wait
+            stats["wait_count"] += 1
+        if duration is not None:
+            stats["dur"] += duration
+            stats["dur_count"] += 1
+        if wait is not None and duration is not None:
+            paired_wait += wait
+            paired_duration += duration
+            paired_count += 1
+
+    paired_total = paired_wait + paired_duration
+    wait_ratio = paired_wait / paired_total * 100 if paired_total > 0 else 0.0
+    return op_stats, wait_ratio if paired_count else None, paired_count
 
 
-def _print_global_stats(prefix, total_wait, total_dur, op_stats, n_rows):
+def _print_global_stats(prefix, op_stats, wait_ratio, paired_count, n_rows):
     """Print global statistics and top-15 op-type ranking."""
-    total = total_wait + total_dur
-    wait_pct = total_wait / total * 100 if total > 0 else 0
+    wait_count = sum(stats["wait_count"] for stats in op_stats.values())
+    dur_count = sum(stats["dur_count"] for stats in op_stats.values())
+    total_wait = sum(stats["wait"] for stats in op_stats.values()) / 1e6 if wait_count else None
+    total_dur = sum(stats["dur"] for stats in op_stats.values()) / 1e6 if dur_count else None
+    ratio = "N/A" if wait_ratio is None else f"{wait_ratio:.1f}%"
     _output(f"\n{'=' * 70}")
     _output(f"{prefix}Overall Statistics")
     _output(
-        f"  Total Tasks: {n_rows:,}  Total Wait: {total_wait / 1e6:.2f}s  "
-        f"Total Duration: {total_dur / 1e6:.3f}s  Wait Ratio: {wait_pct:.1f}%"
+        f"  Total Tasks: {n_rows:,}  Total Wait: {_format_time(total_wait, 2, 's')}  "
+        f"Total Duration: {_format_time(total_dur, 3, 's')}  Wait Ratio: {ratio}"
     )
-    sorted_ops = sorted(op_stats.items(), key=lambda x: x[1]["wait"], reverse=True)
+    if paired_count != n_rows:
+        _output(
+            f"  Missing Task Wait: {n_rows - wait_count:,}  "
+            f"Missing Task Duration: {n_rows - dur_count:,}  Paired Tasks: {paired_count:,}"
+        )
+    sorted_ops = sorted(op_stats.items(), key=lambda x: (x[1]["wait_count"] == 0, -x[1]["wait"]))
     _output(f"\n{'=' * 70}")
     _output(f"{prefix}Task Wait Ranking by OP Type")
     _output(f"{'OP Type':28s} {'Count':>7s} {'Wait(s)':>8s} {'Dur(s)':>8s} {'AvgWait':>8s}")
     _output("-" * 62)
-    for op_type, s in sorted_ops[:15]:
-        avg = s["wait"] / s["cnt"] if s["cnt"] > 0 else 0
-        _output(f"{op_type:28s} {s['cnt']:>7d} {s['wait'] / 1e6:>8.2f} {s['dur'] / 1e6:>8.3f} {avg:>8.1f}us")
+    for op_type, stats in sorted_ops[:15]:
+        wait = stats["wait"] / 1e6 if stats["wait_count"] else None
+        duration = stats["dur"] / 1e6 if stats["dur_count"] else None
+        avg = stats["wait"] / stats["wait_count"] if stats["wait_count"] else None
+        _output(
+            f"{op_type:28s} {stats['cnt']:>7d} {_format_time(wait, 2, ''):>8s} "
+            f"{_format_time(duration, 3, ''):>8s} {_format_time(avg):>8s}"
+        )
 
 
 def _analyse_single_layer_delay(rows, prefix):
@@ -108,25 +149,28 @@ def _analyse_single_layer_delay(rows, prefix):
         seg_stats = []
         for seg_id in range(len(anchor) - 1):
             seg = rows[anchor[seg_id] + 1:anchor[seg_id + 1]]
-            waits = [float(r.get("Task Wait Time(us)", 0) or 0) for r in seg]
-            durs = [float(r.get("Task Duration(us)", 0) or 0) for r in seg]
-            if not waits:
+            if not seg:
                 continue
-            total_dur_seg = sum(durs)
-            avg = statistics.mean(waits)
-            med = statistics.median(waits)
-            mx = max(waits)
-            mn = min(waits)
+            waits = [value for row in seg if (value := _task_time(row, "Task Wait Time(us)")) is not None]
+            durs = [value for row in seg if (value := _task_time(row, "Task Duration(us)")) is not None]
+            total_dur_seg = sum(durs) if durs else None
+            avg = statistics.mean(waits) if waits else None
+            med = statistics.median(waits) if waits else None
+            mx = max(waits) if waits else None
+            mn = min(waits) if waits else None
             seg_stats.append({
                 "tasks": len(seg),
                 "dur": total_dur_seg,
+                "dur_count": len(durs),
                 "wait_avg": avg, "wait_med": med,
                 "wait_max": mx, "wait_min": mn,
             })
             _output(
-                f"  {seg_id + 1:>2d}  {len(seg):>6d}  {total_dur_seg:>7.1f}us "
-                f"{avg:>8.1f}us {med:>8.1f}us {mx:>8.1f}us {mn:>8.1f}us"
+                f"  {seg_id + 1:>2d}  {len(seg):>6d} {_format_time(total_dur_seg):>10s} "
+                f"{_format_time(avg):>9s} {_format_time(med):>9s} {_format_time(mx):>9s} {_format_time(mn):>9s}"
             )
+            if len(waits) != len(seg) or len(durs) != len(seg):
+                _output(f"      Timing samples: wait {len(waits)}/{len(seg)}, duration {len(durs)}/{len(seg)}")
         if seg_stats:
             first_seg = rows[anchor[0] + 1:anchor[1]]
             type_dist = defaultdict(int)
@@ -145,8 +189,8 @@ def _analyse_single_layer_delay(rows, prefix):
 def analyse_single(rows, label=""):
     """Analyze a single op_summary"""
     prefix = f"[{label}] " if label else ""
-    total_wait, total_dur, op_stats = _compute_op_stats(rows)
-    _print_global_stats(prefix, total_wait, total_dur, op_stats, len(rows))
+    op_stats, wait_ratio, paired_count = _compute_op_stats(rows)
+    _print_global_stats(prefix, op_stats, wait_ratio, paired_count, len(rows))
     return _analyse_single_layer_delay(rows, prefix)
 
 
@@ -182,14 +226,23 @@ def main():
     if len(all_seg_stats) >= 2:
         _output(f"\n{'=' * 70}")
         _output("Comparison Summary")
-        _output(f"{'Label':>20s} {'PerLayer':>8s} {'Compute(us)':>9s} {'avgWait':>8s} {'medWait':>8s}")
+        _output(
+            f"{'Label':>20s} {'PerLayer':>8s} {'Compute(us)':>11s} {'Dur samples':>11s} "
+            f"{'avgWait':>10s} {'medWait':>10s}"
+        )
         _output("-" * 62)
         for label, segs in all_seg_stats:
             avg_tasks = statistics.mean([s["tasks"] for s in segs])
-            avg_dur = statistics.mean([s["dur"] for s in segs])
-            avg_w = statistics.mean([s["wait_avg"] for s in segs])
-            med_w = statistics.mean([s["wait_med"] for s in segs])
-            _output(f"{label:>20s} {avg_tasks:>8.0f} {avg_dur:>9.1f} {avg_w:>8.1f}us {med_w:>8.1f}us")
+            avg_dur = _mean_available(s["dur"] for s in segs)
+            avg_w = _mean_available(s["wait_avg"] for s in segs)
+            med_w = _mean_available(s["wait_med"] for s in segs)
+            timed_tasks = sum(s["dur_count"] for s in segs)
+            total_tasks = sum(s["tasks"] for s in segs)
+            coverage = f"{timed_tasks}/{total_tasks}"
+            _output(
+                f"{label:>20s} {avg_tasks:>8.0f} {_format_time(avg_dur, unit=''):>11s} {coverage:>11s} "
+                f"{_format_time(avg_w):>10s} {_format_time(med_w):>10s}"
+            )
 
 
 if __name__ == "__main__":

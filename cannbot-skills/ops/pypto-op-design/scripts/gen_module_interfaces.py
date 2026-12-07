@@ -41,6 +41,7 @@ from pathlib import Path
 _LOGGER = logging.getLogger("gen_module_interfaces")
 
 DEFAULT_DTYPE = "float32"
+_YAML_IMPLICIT_NAMES = {"y", "n", "yes", "no", "true", "false", "on", "off", "null"}
 
 
 def _golden_param_names(golden_src: str) -> list[str]:
@@ -48,7 +49,8 @@ def _golden_param_names(golden_src: str) -> list[str]:
     tree = ast.parse(golden_src)
     for node in ast.walk(tree):
         if isinstance(node, ast.FunctionDef) and node.name.endswith("_golden"):
-            return [a.arg for a in node.args.args if a.arg != "self"]
+            arguments = node.args.posonlyargs + node.args.args + node.args.kwonlyargs
+            return [argument.arg for argument in arguments if argument.arg != "self"]
     return []
 
 
@@ -97,7 +99,9 @@ def build_skeleton(op: str, params: list[str], meta: dict) -> str:
         "primary_inputs:",
     ]
     for name in params:
-        lines.append(f"  - name: {name}")
+        # YAML 1.1 readers can interpret these Python identifiers as booleans or null.
+        yaml_name = f"'{name}'" if name.lower() in _YAML_IMPLICIT_NAMES else name
+        lines.append(f"  - name: {yaml_name}")
         lines.append(f"    shape: {_shape_for(name, p0_shapes)}")
         lines.append(f"    dtype: {default_dtype}")
     if not params:

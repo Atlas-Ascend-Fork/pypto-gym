@@ -284,15 +284,29 @@ def _calculate_comparison(jit_data, golden_data, rtol, atol):
     eligible_mask = finite_pair & (~zero_mask)
     zero_count = zero_mask.sum().item()
     invalid_count = invalid_mask.sum().item()
-    warn_count = ((diff > tol_attn) & eligible_mask).sum().item() + invalid_count
-    fail_count = ((diff > tol_fail) & eligible_mask).sum().item() + invalid_count
+    warn_mask = (diff > tol_attn) & eligible_mask
+    fail_mask = (diff > tol_fail) & eligible_mask
+    doubled_diff = 2 * diff
+    rel_diff = torch.where(eligible_mask, doubled_diff / abs_sum, 0.0)
+    overflow = eligible_mask & (torch.isinf(abs_sum) | torch.isinf(doubled_diff))
+    if overflow.any():
+        # Use half units for both differences and thresholds at risk of overflow.
+        half_jit = safe_jit[overflow] / 2
+        half_golden = safe_golden[overflow] / 2
+        half_diff = (half_jit - half_golden).abs()
+        half_sum = half_jit.abs() + half_golden.abs()
+        half_warn_tol = (half_sum / 2) * rtol + atol / 2
+        warn_mask[overflow] = half_diff > half_warn_tol
+        fail_mask[overflow] = half_diff > half_warn_tol * 128
+        rel_diff[overflow] = 2 * (half_diff / half_sum)
+    warn_count = warn_mask.sum().item() + invalid_count
+    fail_count = fail_mask.sum().item() + invalid_count
     max_diff = float("inf") if invalid_count else torch.max(diff).item()
     if torch.isinf(golden_float).any().item():
         max_val = float("inf")
     else:
         finite_golden = torch.where(torch.isfinite(golden_float), golden_float, 0.0)
         max_val = torch.max(torch.abs(finite_golden)).item()
-    rel_diff = torch.where(eligible_mask, 2 * diff / abs_sum, 0.0)
     relative_error = float("inf") if invalid_count else torch.max(rel_diff).item()
     error_threshold = max(16, int((total_count - zero_count) ** 0.5) // 2)
     error_threshold = min(
