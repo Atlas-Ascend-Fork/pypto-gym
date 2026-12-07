@@ -172,7 +172,7 @@ def _read_jit_metadata(csv_file):
 
 def read_jit_data(filename):
     """读取 jit 生成的数据文件，自动检测数据类型"""
-    dtype, shape = _read_jit_metadata(filename.replace(".data", ".csv"))
+    dtype, shape = _read_jit_metadata(os.path.splitext(filename)[0] + ".csv")
 
     if dtype is None:
         logger.warning("  Warning: CSV file not found, cannot determine data type")
