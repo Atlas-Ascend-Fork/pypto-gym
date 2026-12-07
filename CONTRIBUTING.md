@@ -36,7 +36,6 @@ By submitting a Pull Request, you confirm that you have the right to contribute 
 - 使用 4 空格缩进（非 Tab）
 - 函数名、变量名使用 snake_case，类名使用 PascalCase
 - 关键接口添加 docstring
-- 运行 `bash format.sh` 进行格式化（若已配置 ruff）
 
 ### 3. 提交规范 / Commit Guidelines
 
