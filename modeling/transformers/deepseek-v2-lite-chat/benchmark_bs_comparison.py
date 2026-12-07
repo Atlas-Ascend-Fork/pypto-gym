@@ -113,12 +113,30 @@ def run_test(use_kv_fusion, output_length, prompt, device=7):
         }
 
 
-def main():
+def format_speedup(baseline_tps, pypto_tps):
+    """Format the comparison only when baseline throughput is positive."""
+    if baseline_tps <= 0:
+        return "N/A", "N/A"
+    speedup = (pypto_tps / baseline_tps - 1) * 100
+    if abs(speedup) < 5:
+        status = "~Same"
+    elif speedup > 0:
+        status = "✓ PyPTO Faster"
+    else:
+        status = "Warning Baseline Faster"
+    return f"{speedup:+.1f}%", status
+
+
+def log_benchmark_header():
     logging.info("\n" + "="*80)
     logging.info("Batch Size Performance Comparison Test")
     logging.info("Comparing Baseline ACLGraph vs PyPTO ACLGraph")
     logging.info("="*80)
-    
+
+
+def main():
+    log_benchmark_header()
+
     results = []
     
     for config in test_configs:
@@ -174,18 +192,7 @@ def main():
             baseline_tps = baseline['throughput']
             pypto_tps = pypto['throughput']
             
-            if baseline_tps > 0:
-                speedup = (pypto_tps / baseline_tps - 1) * 100
-                speedup_str = f"{speedup:+.1f}%"
-            else:
-                speedup_str = "N/A"
-            
-            if abs(speedup) < 5:
-                status = "~Same"
-            elif speedup > 0:
-                status = "✓ PyPTO Faster"
-            else:
-                status = "Warning Baseline Faster"
+            speedup_str, status = format_speedup(baseline_tps, pypto_tps)
             
             logging.info(f"{config['bs']:>4} {config['output_length']:>10} "
                   f"{baseline_tps:>12.1f} {pypto_tps:>12.1f} "
@@ -201,30 +208,34 @@ def main():
     
     logging.info(f"\n✓ Results saved to: {result_file}")
     
+    log_detailed_analysis(results)
+
+
+def log_detailed_analysis(results):
     # 详细分析
     logging.info("\n" + "="*80)
     logging.info("Detailed Analysis")
     logging.info("="*80)
-    
+
     for r in results:
         config = r['config']
         baseline = r['baseline']
         pypto = r['pypto']
-        
+
         logging.info(f"\nConfig: BS={config['bs']}, OutputLen={config['output_length']}")
-        
+
         if baseline['success']:
             logging.info(f"  Baseline ACLGraph:")
             logging.info(f"    - Throughput: {baseline['throughput']:.2f} tokens/s")
             logging.info(f"    - Inference time: {baseline['inference_time']:.2f}s")
             logging.info(f"    - Generated tokens: {baseline['tokens']}")
-        
+
         if pypto['success']:
             logging.info(f"  PyPTO ACLGraph:")
             logging.info(f"    - Throughput: {pypto['throughput']:.2f} tokens/s")
             logging.info(f"    - Inference time: {pypto['inference_time']:.2f}s")
             logging.info(f"    - Generated tokens: {pypto['tokens']}")
-            
+
             if baseline['success'] and baseline['throughput'] > 0:
                 speedup = (pypto['throughput'] / baseline['throughput'] - 1) * 100
                 logging.info(f"  Performance diff: {speedup:+.2f}%")
