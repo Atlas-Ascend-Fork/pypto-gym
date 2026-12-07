@@ -107,7 +107,7 @@ composition, no cleanup); the modes below are L1.
   impl), `modules/test_<op>_module<suffix_k>.py`, and run prefix-eval at
   `--up-to-module k`.
 - **Stage 5 composition verification mode:** After the last phase
-  completes, confirm the cumulative module<suffix_N> golden reproduces
+  completes, confirm the cumulative `module<suffix_N>` golden reproduces
   `<op>_golden.py` under the operator's composition_verification seeds /
   shapes / tolerances.
 - **Stage 6 final E2E mode:** Run `detailed_tensor_compare` on every

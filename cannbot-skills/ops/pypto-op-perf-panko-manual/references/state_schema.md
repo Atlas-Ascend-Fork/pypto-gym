@@ -309,7 +309,7 @@ Field notes:
   identical bytes costs no device time. `code_version` / `code_version_history` stamp which build
   wrote the state, restamped on every write.
 
-## <op>_optimization.md
+## `<op>_optimization.md`
 
 Human-readable report + append-only log:
 

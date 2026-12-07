@@ -12,7 +12,7 @@
 2. NumPy 参考
 3. 仅当无任何已有参考时，自行编写数学参考
 
-在编写新参考前，优先用 skill `pypto-docs-search` 搜索现有实现——搜索 "<operator name>" 的 算子参考实现、golden 用法与 API 文档；另可扫描当前算子工作树 `grep -rn "<operator name>" custom/`。
+在编写新参考前，优先用 skill `pypto-docs-search` 搜索现有实现——搜索 `<operator name>` 的 算子参考实现、golden 用法与 API 文档；另可扫描当前算子工作树 `grep -rn "<operator name>" custom/`。
 
 ## 输入工厂：kernel 需用、golden 可不用的输入须给真实值
 

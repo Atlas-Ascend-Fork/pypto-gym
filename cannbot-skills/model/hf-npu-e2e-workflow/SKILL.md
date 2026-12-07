@@ -54,7 +54,7 @@ python scripts/bench_npu.py \
 
 ### 5. (Optional) Fusion — invoke `pypto-fused-op-integration`
 Only when a model needs a **new fused kernel** (grouped GEMM / attention). Hand the whole
-golden → op-dev → precision → **integration (USE_PTO_<OP> switch + sys.modules injection)** flow to the
+golden → op-dev → precision → **integration (`USE_PTO_<OP>` switch + sys.modules injection)** flow to the
 `pypto-fused-op-integration` skill — this workflow does **not** re-implement any of it. Once that skill
 has wired and switched the kernel on, re-run **step 4** (`--arms eager,graph`): the `graph` arm now
 captures the PyPTO-accelerated forward, giving the `pypto+graph` number.

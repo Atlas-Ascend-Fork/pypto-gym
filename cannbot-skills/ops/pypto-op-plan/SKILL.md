@@ -19,7 +19,7 @@ description: PyPTO 算子开发需求规划（requirement planning）——结�
 
 第 2 步，search for existing kernels with similar structure —— 两个并列手段，回答"如何找范本"时须同时给出：
 
-1. 用 `pypto-docs-search` 搜索 "<kernel type>" 的算子参考实现与 golden 用法；
+1. 用 `pypto-docs-search` 搜索 `<kernel type>` 的算子参考实现与 golden 用法；
 2. 用 `grep -rn "<kernel type>" custom/` 扫描当前工作树，找结构相似的已有 kernel 范本。
 
 Note: golden/用法 is an **API-usage reference only**, not the production implementation standard — its simplified forms (e.g. `pypto.Tensor([])`) may violate lint / gates. When it conflicts with lint, lint takes priority; do NOT cite such a sample to declare lint a false positive.

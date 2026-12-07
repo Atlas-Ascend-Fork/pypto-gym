@@ -158,7 +158,7 @@ def <op>_module<suffix_k>_golden(*primary_inputs):
 
 Each file is **self-contained**: it does NOT import previous `module<j>_golden` files. The math from `<op>_golden.py` is partitioned at the M_k boundary declared in `module_interfaces.yaml`, and steps M1..M_k are implemented inline.
 
-The cumulative wrapper for module<suffix_N> (the full composition) must numerically reproduce the user-provided `<op>_golden.py`. This composition equivalence is verified separately in **Composition verification mode** (see the dispatch modes table) — not by the runner. When a staged file is submitted covering modules [1..k], the runner with `--up-to-module k` compares `impl.<op>_module<suffix_k>_wrapper(*primary_inputs)` directly against `<op>_module<suffix_k>_golden(*primary_inputs)`. No downstream goldens are touched.
+The cumulative wrapper for `module<suffix_N>` (the full composition) must numerically reproduce the user-provided `<op>_golden.py`. This composition equivalence is verified separately in **Composition verification mode** (see the dispatch modes table) — not by the runner. When a staged file is submitted covering modules [1..k], the runner with `--up-to-module k` compares `impl.<op>_module<suffix_k>_wrapper(*primary_inputs)` directly against `<op>_module<suffix_k>_golden(*primary_inputs)`. No downstream goldens are touched.
 
 ### Step A.5.1 — Load and validate the module graph
 

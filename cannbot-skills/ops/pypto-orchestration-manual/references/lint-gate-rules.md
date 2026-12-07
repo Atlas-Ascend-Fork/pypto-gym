@@ -58,7 +58,7 @@ benchmark 桥接文件 `{op}_pypto_impl.py`（纯 torch adapter，含 `ModelNew`
 | OL49 | S1 | 5,6 | unroll_list 只能出现在最内层 pypto.loop（即其 body 内不再嵌套其他 pypto.loop）；外层 pypto.loop 携带 unroll_list 会触发编译路径爆炸或寄存器拷贝 pass 引起的精度异常 |
 | OL52 | S1 | 5,6 | pypto.view(t, shape=[...], offsets=[...], valid_shape=[...]) 的 shape/offsets/valid_shape 必须同 rank（list 长度一致）。pypto.view 是同 rank 的 sub-view 抽取 API，不是 reshape |
 | OL55 | S0 | 4,5,6 | 禁止使用 PyPTO 中不存在的 `pypto.<attr>` — 通过对比 AST 中的属性访问与 `dir(pypto)` 校验, 在 DESIGN.md (代码块内) 与 `<op>_impl.py` / `modules/<op>_module*_impl.py` 上 post-edit 即时拒绝, 防止 typo (如 `pypto.empty` / `pypto.empty_like`) 走到 runtime |
-| OL56 | S0 | 4,5,6 | Stage 6 之前 pypto.loop 的 unroll_list 只能含单一值（默认 [1]，有依据时可用其它单值）；含 2 个及以上值会触发编译路径爆炸、拖慢编译并使开发流程超时。多值展开调优仅允许在 Stage 7 optimization。在 DESIGN.md（```python``` 代码块）与 <op>_impl.py / modules/<op>_module*_impl.py 上 post-edit 即时拒绝 |
+| OL56 | S0 | 4,5,6 | Stage 6 之前 pypto.loop 的 unroll_list 只能含单一值（默认 [1]，有依据时可用其它单值）；含 2 个及以上值会触发编译路径爆炸、拖慢编译并使开发流程超时。多值展开调优仅允许在 Stage 7 optimization。在 DESIGN.md（```python``` 代码块）与 `<op>_impl.py` / `modules/<op>_module*_impl.py` 上 post-edit 即时拒绝 |
 | OL57 | S0 | 5,6 | @pypto.frontend.jit 图代码（kernel 本体 + 其调用到的所有函数 / 含 pypto 算子的函数）内允许 pypto.loop / pypto.loop_unroll / for...in range(...) 循环；禁止 while 和非 range 的 Python for（及含 pypto 算子的推导式）。迭代可用 pypto.loop（迭代间有依赖时加 submit_before_loop=True）或 for...in range(...)（编译期全展开）。Layer K host wrapper 的 kernel 驱动循环由 OL45 管辖 |
 | OL58 | S0 | 5,6 | Layer K host wrapper 内禁止调用 pypto.zeros / pypto.empty / pypto.ones / pypto.full —— 这些是 JIT-context creation API, 在 host 上下文调用会 runtime crash (`device=` kwarg 不接受, 或 `F21003 INVALID_TYPE`)。output buffer 必须用 torch.empty / torch.zeros / torch.empty_like 等 torch allocation API (显式 dtype= 与 device=) 预先分配, 再作为参数传给 @pypto.frontend.jit 入口。每个传入 JIT 入口的 Name 参数必须解析到 wrapper 参数, 或 torch.* allocation, 或对 wrapper 参数的 torch 变换 (例 .reshape / .contiguous) |
 
@@ -75,8 +75,8 @@ benchmark 桥接文件 `{op}_pypto_impl.py`（纯 torch adapter，含 `ModelNew`
 | OL24 | S1 | 1,2,3,4,5,6,7 | .orchestrator_state.json 结构合法 |
 | OL39 | S1 | 5,6 | strict 模式下文档必须包含 front matter |
 | OL40 | S1 | 5,6 | strict 模式下 front matter 必填字段必须完整 |
-| OL41 | S1 | 5,6 | 代码工件禁止包含 lint/门禁输出文本污染；覆盖顶层产物和 modules/<op>_module*_impl.py / _golden.py / test_*.py |
-| OL44 | S1 | 5 | Stage 5 active Phase M_k requires modules/<op>_module<suffix_k>_impl.py + _golden.py + test_*.py three-set |
+| OL41 | S1 | 5,6 | 代码工件禁止包含 lint/门禁输出文本污染；覆盖顶层产物和 `modules/<op>_module*_impl.py` / `_golden.py` / test_*.py |
+| OL44 | S1 | 5 | Stage 5 active Phase M_k requires `modules/<op>_module<suffix_k>_impl.py` + `_golden.py` + `test_*.py` three-set |
 | OL54 | S1 | 5 | complete_phase 时，MEMORY.md 中必须有 `## Phase M_k self-review` 章节，且 6 个必须项（signature 一致 / output 写出 / view rank / inventory 更新 / 无 for-range / JIT exactly once）全部标记为 `- [x]` |
 | OL59 | S1 | 2 | Stage 2 完成时 GOLDEN_PERF_REPORT.md 必须存在且包含 Op Performance section（由 pypto-golden-generate/scripts/profile_golden.py §15 生成） |
 | OL61 | S1 | 5,6 | Experience Preflight 门禁（Stage 5/6，Coder 写 impl 前创建并自检；Stage 1-4 不触碰 MEMORY.md）: (1) MEMORY.md `## Experience Preflight` section 存在且非占位符; (2) 格式合规（markdown checklist 非表格，≤20 条，[-] 项须有 ⚠️ 待验证 注释）; (3) 所有 [-] 待验证项必须消除（改为 [x] 或标注 ✅ 已知风险）; (4) 对 impl.py 做 AST 扫描检测 4 类反模式（F4 非法 cast 路径/F2 Element 双重包装/F1 scalar 首参/F8 zeros dtype 位置错误） |
@@ -99,7 +99,7 @@ benchmark 桥接文件 `{op}_pypto_impl.py`（纯 torch adapter，含 `ModelNew`
 | OL21 | S2 | 5,6 | test 必须有 Level 0 和 Level 1 两级测试函数 |
 | OL22 | S2 | 5,6 | test 应设置 torch.manual_seed 保证可复现 |
 | OL42 | S1 | 5,6 | NPU 环境可用时，test 禁止硬编码 sim 模式（default='sim' 或 run_mode='sim'） |
-| OL60 | S0 | 5,6,7 | test_<op>.py 从 *_impl 模块 import 并实际调用的入口函数, 必须在同文件可达调用链中能到达至少一个 @pypto.frontend.jit 函数。否则测试跳过 PyPTO 内核 (flash_kda 类失败模式: test 调用纯 PyTorch 入口, 绕过 @jit)。 |
+| OL60 | S0 | 5,6,7 | `test_<op>.py` 从 `*_impl` 模块 import 并实际调用的入口函数, 必须在同文件可达调用链中能到达至少一个 @pypto.frontend.jit 函数。否则测试跳过 PyPTO 内核 (flash_kda 类失败模式: test 调用纯 PyTorch 入口, 绕过 @jit)。 |
 
 ## D5 跨文件一致性
 
@@ -114,5 +114,5 @@ benchmark 桥接文件 `{op}_pypto_impl.py`（纯 torch adapter，含 `ModelNew`
 | OL50 | S1 | 5,6 | Layer K wrapper 的显式参数必须与 eval/module_interfaces.yaml 的 primary_inputs 声明顺序（以及对应 module 的 inputs[*].name source=primary）完全一致；生产 ABI 不暴露 runtime/debug 参数，调试扩展走 **kwargs 或 _debug/ 产物 |
 | OL51 | S1 | 5,6,7 | OL51.a 数量层: 对 eval/module_interfaces.yaml 声明的输出数 N，impl 内至少存在 N 个真实写出点 (pypto.assemble / out.move / out[:]=)。OL51.b 非平凡写入层: JIT 写出的 output 不得是平凡 pass-through (直接复制输入 / pypto.zeros / 浅层 reshape)，须由真实 pypto compute op 产生。 |
 | OL53 | S2 | 5,6 | MEMORY.md → Golden function inventory 章节的所有行都必须标记为 Status ✅（仅在 complete_stage 时严格判定；complete_phase 允许未着手 module 行为 ❌） |
-| OL62 | S0 | 5,6,7 | <op>_impl.py 内 torch 仅可用于 layout/alloc/cast/reshape；任何 torch 张量算术 (torch.matmul / .exp / .sum / `@` / F.* 等) 即 FAIL。算子数值计算必须在 @pypto.frontend.jit 图内用 pypto.* op 实现，host (wrapper / 非 JIT helper) 只允许打包/分配/布局/dtype 转换。封堵 dummy-JIT 全谱 (dead JIT+host torch / 小 JIT+torch 主计算 / torch 旁路再计算)。AST 检测，忽略注释与 __main__/_validate 等自测块 |
+| OL62 | S0 | 5,6,7 | `<op>_impl.py` 内 torch 仅可用于 layout/alloc/cast/reshape；任何 torch 张量算术 (torch.matmul / .exp / .sum / `@` / F.* 等) 即 FAIL。算子数值计算必须在 @pypto.frontend.jit 图内用 pypto.* op 实现，host (wrapper / 非 JIT helper) 只允许打包/分配/布局/dtype 转换。封堵 dummy-JIT 全谱 (dead JIT+host torch / 小 JIT+torch 主计算 / torch 旁路再计算)。AST 检测，忽略注释与 __main__/_validate 等自测块 |
 | OL63 | S1 | 7 | Stage 7 完成门禁（仅 PANKO 路径）：路径取自 .orchestrator_state.json 的 stage7_tuning_mode, 由 start_stage(stage=7, tuning_mode=...) 记录。"stepwise" 或未设置时 SKIP, 分步骤调优照常 complete_stage(7)。"panko" 时 complete_stage(7) 前 optimization/search_state.json 的 progress.stop_reason 必须非空——即 panko_harness.py 的 stop() 已判定真正停止。编排器是薄 relay, 不得自行判断"够好 / 差不多"提前结束优化。search_state.json 存在却未登记为 panko 时同样 FAIL |
