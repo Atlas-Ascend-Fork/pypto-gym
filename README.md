@@ -203,7 +203,6 @@ pypto-gym/
 │       └── transformers/                    # 各个模型结构定义
 ├── tests/                                   # 测试用例
 │   ├── common/                              # 公共测试调用层（op_caller 等）
-│   ├── host/                                # 主机侧测试
 │   ├── unit/                                # 构建、安装与绑定等单元测试
 │   ├── ops/                                 # 算子测试（与 ops/ 对应）
 │   └── README.md                            # 测试目录说明
