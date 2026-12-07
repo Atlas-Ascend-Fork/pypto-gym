@@ -70,7 +70,8 @@ cannbot-skills/
 ├── model/                    # 模型适配与推理优化 Skills
 │   ├── hf-npu-e2e-workflow/
 │   ├── pypto-convert-model/
-│   └── pypto-fused-op-integration/
+│   ├── pypto-fused-op-integration/
+│   └── pypto-model-opt/
 ├── plugins-official/         # 官方 Plugin（Plugin 配置 + Agents + 安装入口）
 │   ├── pypto-op-orchestrator/       # PyPTO classic 算子开发
 │   │   ├── agents/                  # Agent 定义（.md）
@@ -110,6 +111,7 @@ cannbot-skills/
 | `hf-npu-e2e-workflow` | HF 模型到昇腾 NPU 端到端迁移 |
 | `pypto-fused-op-integration` | 融合算子入网集成与整网验证 |
 | `pypto-convert-model` | PyTorch/ONNX/safetensors 模型格式互转 |
+| `pypto-model-opt` | 模型级推理性能优化（基于实测证据的 PyPTO 算子集成） |
 
 ## 详细规范
 

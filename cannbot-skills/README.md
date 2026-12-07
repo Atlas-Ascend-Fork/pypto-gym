@@ -94,13 +94,14 @@ python scripts/check.py
 | **Pro 通算融合** | [pypto-pro-mc2-op](ops/pypto-pro-mc2-op/SKILL.md) | [机制与验收](ops/pypto-pro-mc2-op/references/index.md)、[性能卡草稿](ops/pypto-pro-kernel/references/knowledge-cards/index.md#draft-items) |
 | **Pro PANKO 调优** | [pypto-pro-op-perf-panko-manual](ops/pypto-pro-op-perf-panko-manual/SKILL.md) | 单文件或多文件 JIT 的 NPU 延迟与片上内存优化，见 [quickstart](plugins-official/pypto-pro-op-orchestrator/quickstart.md) |
 
-**模型适配**（model/，共 3 个）
+**模型适配**（model/，共 4 个）
 
 | 技能 | 说明 |
 |------|------|
 | `hf-npu-e2e-workflow` | HuggingFace 模型到昇腾 NPU 端到端迁移 |
 | `pypto-fused-op-integration` | 融合算子入网集成与端到端推理验证 |
 | `pypto-convert-model` | 模型格式互转（PyTorch/ONNX/safetensors） |
+| `pypto-model-opt` | 模型级推理性能优化（基于实测证据的 PyPTO 算子集成） |
 
 > 模型插件的 `init.sh` 同时安装 8 个算子支撑 skill（`pypto-intent-understand` 等），仅由 `pypto-fused-op-integration` 按需调用，不计入独立 skill 数。
 
