@@ -89,7 +89,9 @@ if args.use_pto or args.use_acl_graph:
             logging.info("PyPTO fused operators enabled")
         if args.use_acl_graph:
             pto_kernels.USE_ACL_GRAPH = True
-    except ImportError:
+    except ImportError as exc:
+        if args.use_pto:
+            raise RuntimeError("PyPTO requested but kernel package {pkg_name} could not be imported") from exc
         logging.warning("PyPTO kernel package {pkg_name} not found, skipping injection")
 
 from transformers import AutoModelForCausalLM, AutoTokenizer
