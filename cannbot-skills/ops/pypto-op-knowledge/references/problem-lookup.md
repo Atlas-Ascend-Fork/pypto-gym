@@ -78,62 +78,62 @@
 |---|---|---|---|
 | `F0XXXX` | 外部写法问题 | — | — |
 | `F1XXXX` | 框架内部公共问题 | — | — |
-| `F2XXXX` - `F3XXXX` | **FUNCTION** | `function.md` | [`function.html`](https://pypto.gitcode.com/trouble_shooting/function.html) |
-| `F4XXXX` - `F5XXXX` | **PASS** | `pass.md` | [`pass.html`](https://pypto.gitcode.com/trouble_shooting/pass.html) |
-| `F6XXXX` | **CODEGEN** | `codegen.md` | [`codegen.html`](https://pypto.gitcode.com/trouble_shooting/codegen.html) |
-| `F7XXXX` - `F8XXXX` | **MACHINE** | `machine.md` | [`machine.html`](https://pypto.gitcode.com/trouble_shooting/machine.html) |
-| `F9XXXX` | **SIMULATION** | `simulation.md` | [`simulation.html`](https://pypto.gitcode.com/trouble_shooting/simulation.html) |
+| `F2XXXX` - `F3XXXX` | **FUNCTION** | `function.md` | [`function.html`](https://pypto.gitcode.com/guide/appendix/trouble_shooting/function.html) |
+| `F4XXXX` - `F5XXXX` | **PASS** | `pass.md` | [`pass.html`](https://pypto.gitcode.com/guide/appendix/trouble_shooting/pass.html) |
+| `F6XXXX` | **CODEGEN** | `codegen.md` | [`codegen.html`](https://pypto.gitcode.com/guide/appendix/trouble_shooting/codegen.html) |
+| `F7XXXX` - `F8XXXX` | **MACHINE** | `machine.md` | [`machine.html`](https://pypto.gitcode.com/guide/appendix/trouble_shooting/machine.html) |
+| `F9XXXX` | **SIMULATION** | `simulation.md` | [`simulation.html`](https://pypto.gitcode.com/guide/appendix/trouble_shooting/simulation.html) |
 | `FAXXXX` | **DISTRIBUTED** | `distributed.md` | [`distributed.html`](https://pypto.gitcode.com/trouble_shooting/distributed.html) |
 | `FBXXXX` | **VERIFY** | `verify.md` | [`verify.html`](https://pypto.gitcode.com/trouble_shooting/verify.html) |
 | `FCXXXX` | **OPERATION**（总入口） | `operation.md` | — |
-| `FC0XXX` - `FC2XXX` | VECTOR（OPERATION 子类） | `vector.md` | [`vector.html`](https://pypto.gitcode.com/trouble_shooting/vector.html) |
-| `FC3XXX` - `FC5XXX` | MATMUL（OPERATION 子类） | `matmul.md` | [`matmul.html`](https://pypto.gitcode.com/trouble_shooting/matmul.html) |
-| `FC6XXX` - `FC8XXX` | CONV（OPERATION 子类） | `conv.md` | [`conv.html`](https://pypto.gitcode.com/trouble_shooting/conv.html) |
+| `FC0XXX` - `FC2XXX` | VECTOR（OPERATION 子类） | `vector.md` | [`vector.html`](https://pypto.gitcode.com/guide/appendix/trouble_shooting/vector.html) |
+| `FC3XXX` - `FC5XXX` | MATMUL（OPERATION 子类） | `matmul.md` | [`matmul.html`](https://pypto.gitcode.com/guide/appendix/trouble_shooting/matmul.html) |
+| `FC6XXX` - `FC8XXX` | CONV（OPERATION 子类） | `conv.md` | [`conv.html`](https://pypto.gitcode.com/guide/appendix/trouble_shooting/conv.html) |
 | `FC9XXX` | 视图类 OP（OPERATION 子类） | `view_op.md` | [`view_op.html`](https://pypto.gitcode.com/trouble_shooting/view_op.html) |
 
 ---
 
 ## 二、运行时症状 → 文档章节
 
-### MACHINE 组件 (machine.md / [machine.html](https://pypto.gitcode.com/trouble_shooting/machine.html))
+### MACHINE 组件 (machine.md / [machine.html](https://pypto.gitcode.com/guide/appendix/trouble_shooting/machine.html))
 
 | 症状 | 文档章节 |
 |---|---|
-| **aicore error** | [### AIC ERROR / The aicore execution is abnormal](https://pypto.gitcode.com/trouble_shooting/machine.html#aic-error-the-aicore-execution-is-abnormal) |
-| 精度问题（怀疑内存相关） | [### 怀疑和MACHINE内存处理有关的精度问题](https://pypto.gitcode.com/trouble_shooting/machine.html#怀疑和machine内存处理有关的精度问题) |
-| 精度问题（怀疑运行时依赖异常） | [### 怀疑精度问题与运行时依赖异常有关](https://pypto.gitcode.com/trouble_shooting/machine.html#怀疑精度问题与运行时依赖异常有关) |
-| encode 阶段 actualRawMagic 断言 | [### encode 阶段 actualRawMagic 断言触发](https://pypto.gitcode.com/trouble_shooting/machine.html#encode-阶段-actualrawmagic-断言触发) |
-| Workspace 内存异常偏大 / OOM | [### Workspace 内存异常偏大](https://pypto.gitcode.com/trouble_shooting/machine.html#workspace-内存异常偏大) |
-| `F70006` / HANDSHAKE_TIMEOUT | [### F70006 HANDSHAKE_TIMEOUT](https://pypto.gitcode.com/trouble_shooting/machine.html#f70006-handshake-timeout) |
-| Host 侧 segfault / 堆栈崩溃 | [### Host侧捕获异常打印汇编堆栈信息](https://pypto.gitcode.com/trouble_shooting/machine.html#host侧捕获异常打印汇编堆栈信息) |
-| AiCore Print 调试 | [### AiCore Print 使用方法](https://pypto.gitcode.com/trouble_shooting/machine.html#aicore-print-使用方法) |
-| 泳道图问题 | [### 泳道图相关问题指导](https://pypto.gitcode.com/trouble_shooting/machine.html#泳道图相关问题指导) |
+| **aicore error** | [### AIC ERROR / The aicore execution is abnormal](https://pypto.gitcode.com/guide/appendix/trouble_shooting/machine.html#aic-error-the-aicore-execution-is-abnormal) |
+| 精度问题（怀疑内存相关） | [### 怀疑和MACHINE内存处理有关的精度问题](https://pypto.gitcode.com/guide/appendix/trouble_shooting/machine.html#怀疑和machine内存处理有关的精度问题) |
+| 精度问题（怀疑运行时依赖异常） | [### 怀疑精度问题与运行时依赖异常有关](https://pypto.gitcode.com/guide/appendix/trouble_shooting/machine.html#怀疑精度问题与运行时依赖异常有关) |
+| encode 阶段 actualRawMagic 断言 | [### encode 阶段 actualRawMagic 断言触发](https://pypto.gitcode.com/guide/appendix/trouble_shooting/machine.html#encode-阶段-actualrawmagic-断言触发) |
+| Workspace 内存异常偏大 / OOM | [### Workspace 内存异常偏大](https://pypto.gitcode.com/guide/appendix/trouble_shooting/machine.html#workspace-内存异常偏大) |
+| `F70006` / HANDSHAKE_TIMEOUT | [### F70006 HANDSHAKE_TIMEOUT](https://pypto.gitcode.com/guide/appendix/trouble_shooting/machine.html#f70006-handshake-timeout) |
+| Host 侧 segfault / 堆栈崩溃 | [### Host侧捕获异常打印汇编堆栈信息](https://pypto.gitcode.com/guide/appendix/trouble_shooting/machine.html#host侧捕获异常打印汇编堆栈信息) |
+| AiCore Print 调试 | [### AiCore Print 使用方法](https://pypto.gitcode.com/guide/appendix/trouble_shooting/machine.html#aicore-print-使用方法) |
+| 泳道图问题 | [### 泳道图相关问题指导](https://pypto.gitcode.com/guide/appendix/trouble_shooting/machine.html#泳道图相关问题指导) |
 
-### FUNCTION 组件 (function.md / [function.html](https://pypto.gitcode.com/trouble_shooting/function.html))
+### FUNCTION 组件 (function.md / [function.html](https://pypto.gitcode.com/guide/appendix/trouble_shooting/function.html))
 
 | 症状 | 文档章节 |
 |---|---|
-| **INVALID_VAL (0x21004U)** — 无效的值 | [### INVALID_VAL (0x21004U)](https://pypto.gitcode.com/trouble_shooting/function.html#invalid-val-0x21004u) |
-| **INVALID_TYPE (0x21003U)** — 错误的类型 | [### INVALID_TYPE (0x21003U)](https://pypto.gitcode.com/trouble_shooting/function.html#invalid-type-0x21003u) |
-| **DYNAMIC_SHAPE_COMPUTE_UNSUPPORTED (0x21009U)** | [### DYNAMIC_SHAPE_COMPUTE_UNSUPPORTED (0x21009U)](https://pypto.gitcode.com/trouble_shooting/function.html#dynamic-shape-compute-unsupported-0x21009u) |
-| **INVALID_OPERATION (0x21002U)** | [### INVALID_OPERATION (0x21002U)](https://pypto.gitcode.com/trouble_shooting/function.html#invalid-operation-0x21002u) |
-| **UNKNOWN (0x3FFFFU)** — 未知错误 | [### 未知错误码](https://pypto.gitcode.com/trouble_shooting/function.html#未知错误码) |
-| **OUT_OF_RANGE (0x21006U)** | [### OUT_OF_RANGE (0x21006U)](https://pypto.gitcode.com/trouble_shooting/function.html#out-of-range-0x21006u) |
-| **OP_DEPENDENCY_CYCLE (0x2100AU)** — 依赖环 / 拓扑排序失败 | [### OP_DEPENDENCY_CYCLE (0x2100AU)](https://pypto.gitcode.com/trouble_shooting/function.html#op-dependency-cycle-0x2100au) |
+| **INVALID_VAL (0x21004U)** — 无效的值 | [### INVALID_VAL (0x21004U)](https://pypto.gitcode.com/guide/appendix/trouble_shooting/function.html#invalid-val-0x21004u) |
+| **INVALID_TYPE (0x21003U)** — 错误的类型 | [### INVALID_TYPE (0x21003U)](https://pypto.gitcode.com/guide/appendix/trouble_shooting/function.html#invalid-type-0x21003u) |
+| **DYNAMIC_SHAPE_COMPUTE_UNSUPPORTED (0x21009U)** | [### DYNAMIC_SHAPE_COMPUTE_UNSUPPORTED (0x21009U)](https://pypto.gitcode.com/guide/appendix/trouble_shooting/function.html#dynamic-shape-compute-unsupported-0x21009u) |
+| **INVALID_OPERATION (0x21002U)** | [### INVALID_OPERATION (0x21002U)](https://pypto.gitcode.com/guide/appendix/trouble_shooting/function.html#invalid-operation-0x21002u) |
+| **UNKNOWN (0x3FFFFU)** — 未知错误 | [### 未知错误码](https://pypto.gitcode.com/guide/appendix/trouble_shooting/function.html#未知错误码) |
+| **OUT_OF_RANGE (0x21006U)** | [### OUT_OF_RANGE (0x21006U)](https://pypto.gitcode.com/guide/appendix/trouble_shooting/function.html#out-of-range-0x21006u) |
+| **OP_DEPENDENCY_CYCLE (0x2100AU)** — 依赖环 / 拓扑排序失败 | [### OP_DEPENDENCY_CYCLE (0x2100AU)](https://pypto.gitcode.com/guide/appendix/trouble_shooting/function.html#op-dependency-cycle-0x2100au) |
 | EINTERNAL / INVALID_PTR / IS_EXIST / NOT_EXIST / BAD_FD / INVALID_FILE | 均见 `function.md` 对应章节 |
 
-### PASS 组件 (pass.md / [pass.html](https://pypto.gitcode.com/trouble_shooting/pass.html))
+### PASS 组件 (pass.md / [pass.html](https://pypto.gitcode.com/guide/appendix/trouble_shooting/pass.html))
 
 | 症状 | 文档章节 |
 |---|---|
-| **Tile Shape 超限 / Shape 不匹配 / dtype 不支持** | [### 前端用户通用排查方法 → 常见前端问题修复建议](https://pypto.gitcode.com/trouble_shooting/pass.html#常见前端问题修复建议) |
-| **F40000** TENSOR_NULL_POINTER | [#### F40000 TENSOR_NULL_POINTER](https://pypto.gitcode.com/trouble_shooting/pass.html#f40000-tensor-null-pointer) |
-| **F40001** TENSOR_INVALID_MEMORY_TYPE | [#### F40001 TENSOR_INVALID_MEMORY_TYPE](https://pypto.gitcode.com/trouble_shooting/pass.html#f40001-tensor-invalid-memory-type) |
-| **F40002** TENSOR_SUBGRAPH_BOUNDARY | [#### F40002 TENSOR_SUBGRAPH_BOUNDARY](https://pypto.gitcode.com/trouble_shooting/pass.html#f40002-tensor-subgraph-boundary) |
-| **F40003** TENSOR_SHAPE_MISMATCH | [#### F40003 TENSOR_SHAPE_MISMATCH](https://pypto.gitcode.com/trouble_shooting/pass.html#f40003-tensor-shape-mismatch) |
-| **F40004** TENSOR_UNSUPPORTED_DATATYPE | [#### F40004 TENSOR_UNSUPPORTED_DATATYPE](https://pypto.gitcode.com/trouble_shooting/pass.html#f40004-tensor-unsupported-datatype) |
-| **F40005** TENSOR_MEMORY_ALLOCATION | [#### F40005 TENSOR_MEMORY_ALLOCATION](https://pypto.gitcode.com/trouble_shooting/pass.html#f40005-tensor-memory-allocation) |
-| **F40006** TENSOR_DYNAMIC_ATTR | [#### F40006 TENSOR_DYNAMIC_ATTR](https://pypto.gitcode.com/trouble_shooting/pass.html#f40006-tensor-dynamic-attr) |
+| **Tile Shape 超限 / Shape 不匹配 / dtype 不支持** | [### 前端用户通用排查方法 → 常见前端问题修复建议](https://pypto.gitcode.com/guide/appendix/trouble_shooting/pass.html#常见前端问题修复建议) |
+| **F40000** TENSOR_NULL_POINTER | [#### F40000 TENSOR_NULL_POINTER](https://pypto.gitcode.com/guide/appendix/trouble_shooting/pass.html#f40000-tensor-null-pointer) |
+| **F40001** TENSOR_INVALID_MEMORY_TYPE | [#### F40001 TENSOR_INVALID_MEMORY_TYPE](https://pypto.gitcode.com/guide/appendix/trouble_shooting/pass.html#f40001-tensor-invalid-memory-type) |
+| **F40002** TENSOR_SUBGRAPH_BOUNDARY | [#### F40002 TENSOR_SUBGRAPH_BOUNDARY](https://pypto.gitcode.com/guide/appendix/trouble_shooting/pass.html#f40002-tensor-subgraph-boundary) |
+| **F40003** TENSOR_SHAPE_MISMATCH | [#### F40003 TENSOR_SHAPE_MISMATCH](https://pypto.gitcode.com/guide/appendix/trouble_shooting/pass.html#f40003-tensor-shape-mismatch) |
+| **F40004** TENSOR_UNSUPPORTED_DATATYPE | [#### F40004 TENSOR_UNSUPPORTED_DATATYPE](https://pypto.gitcode.com/guide/appendix/trouble_shooting/pass.html#f40004-tensor-unsupported-datatype) |
+| **F40005** TENSOR_MEMORY_ALLOCATION | [#### F40005 TENSOR_MEMORY_ALLOCATION](https://pypto.gitcode.com/guide/appendix/trouble_shooting/pass.html#f40005-tensor-memory-allocation) |
+| **F40006** TENSOR_DYNAMIC_ATTR | [#### F40006 TENSOR_DYNAMIC_ATTR](https://pypto.gitcode.com/guide/appendix/trouble_shooting/pass.html#f40006-tensor-dynamic-attr) |
 | **F41000** OP_INVALID_OPERAND_COUNT | `pass.md` § F41000 |
 | **F41001** OP_NULL_POINTER | `pass.md` § F41001 |
 | **F41002** OP_INVALID_OPCODE | `pass.md` § F41002 |
@@ -145,30 +145,30 @@
 | **F43xxx** GRAPH 拓扑问题 | `pass.md` § Graph相关错误 |
 | **F44xxx** CONFIG 配置问题 | `pass.md` § Config相关错误 |
 
-### CODEGEN 组件 (codegen.md / [codegen.html](https://pypto.gitcode.com/trouble_shooting/codegen.html))
+### CODEGEN 组件 (codegen.md / [codegen.html](https://pypto.gitcode.com/guide/appendix/trouble_shooting/codegen.html))
 
 | 症状 | 文档章节 |
 |---|---|
-| Kernel 代码中 TileOP 参数不符合预期 | [#### 生成kernel代码中某个TileOP调用参数不符合预期](https://pypto.gitcode.com/trouble_shooting/codegen.html#生成kernel代码中某个tileop调用参数不符合预期) |
-| **F62014** SYMBOL_NOT_FOUND | [#### 错误码 F62014：SYMBOL_NOT_FOUND](https://pypto.gitcode.com/trouble_shooting/codegen.html#错误码-f62014symbol-not-found) |
-| **F63001** COMPILE_CODE_FAILED / 堆栈溢出 | [#### 错误码 F63001：COMPILE_CODE_FAILED](https://pypto.gitcode.com/trouble_shooting/codegen.html#错误码-f63001compile-code-failed) |
-| **F63001** PTO 指令数据类型不匹配（`maybe need a type`） | [#### 场景2: PTO指令数据类型不匹配](https://pypto.gitcode.com/trouble_shooting/codegen.html#pto) |
-| **F63001** 硬件平台不匹配（`does not support the given target feature`） | [#### 场景3: 生成PTO指令和二进制编译参数指定的硬件平台不匹配](https://pypto.gitcode.com/trouble_shooting/codegen.html#id6) |
-| **F63001** 变量未定义（`sym_*` / `use of undeclared identifier`） | [#### 场景4: 变量未定义](https://pypto.gitcode.com/trouble_shooting/codegen.html#id7) |
-| 二进制编译时长统计 | [#### 二进制编译时长统计](https://pypto.gitcode.com/trouble_shooting/codegen.html#id8) |
+| Kernel 代码中 TileOP 参数不符合预期 | [#### 生成kernel代码中某个TileOP调用参数不符合预期](https://pypto.gitcode.com/guide/appendix/trouble_shooting/codegen.html#生成kernel代码中某个tileop调用参数不符合预期) |
+| **F62014** SYMBOL_NOT_FOUND | [#### 错误码 F62014：SYMBOL_NOT_FOUND](https://pypto.gitcode.com/guide/appendix/trouble_shooting/codegen.html#错误码-f62014symbol-not-found) |
+| **F63001** COMPILE_CODE_FAILED / 堆栈溢出 | [#### 错误码 F63001：COMPILE_CODE_FAILED](https://pypto.gitcode.com/guide/appendix/trouble_shooting/codegen.html#错误码-f63001compile-code-failed) |
+| **F63001** PTO 指令数据类型不匹配（`maybe need a type`） | [#### 场景2: PTO指令数据类型不匹配](https://pypto.gitcode.com/guide/appendix/trouble_shooting/codegen.html#pto) |
+| **F63001** 硬件平台不匹配（`does not support the given target feature`） | [#### 场景3: 生成PTO指令和二进制编译参数指定的硬件平台不匹配](https://pypto.gitcode.com/guide/appendix/trouble_shooting/codegen.html#id6) |
+| **F63001** 变量未定义（`sym_*` / `use of undeclared identifier`） | [#### 场景4: 变量未定义](https://pypto.gitcode.com/guide/appendix/trouble_shooting/codegen.html#id7) |
+| 二进制编译时长统计 | [#### 二进制编译时长统计](https://pypto.gitcode.com/guide/appendix/trouble_shooting/codegen.html#id8) |
 
 ### OPERATION 子组件
 
 | 症状 | 文档章节 |
 |---|---|
-| **FC0000** ERR_PARAM_INVALID（VECTOR） | [vector.md](https://pypto.gitcode.com/trouble_shooting/vector.html#fc0000-err-param-invalid) |
-| **FC0001** ERR_PARAM_DTYPE_UNSUPPORTED（VECTOR） | [vector.md](https://pypto.gitcode.com/trouble_shooting/vector.html#fc0001-err-param-dtype-unsupported) |
-| **FC1000** ERR_CONFIG_TILE（VECTOR） | [vector.md](https://pypto.gitcode.com/trouble_shooting/vector.html#fc1000-err-config-tile) |
-| **FC1001** ERR_CONFIG_ALIGNMENT（VECTOR） | [vector.md](https://pypto.gitcode.com/trouble_shooting/vector.html#fc1001-err-config-alignment) |
-| **FC3000** ERR_PARAM_INVALID（MATMUL） | [matmul.md](https://pypto.gitcode.com/trouble_shooting/matmul.html#fc3000-err-param-invalid) |
-| **FC3001** ERR_PARAM_MISMATCH（MATMUL） | [matmul.md](https://pypto.gitcode.com/trouble_shooting/matmul.html#fc3001-err-param-mismatch) |
-| **FC4000** ERR_CONFIG_TILE（MATMUL） | [matmul.md](https://pypto.gitcode.com/trouble_shooting/matmul.html#fc4000-err-config-tile) |
-| **FC4001** ERR_CONFIG_ALIGNMENT（MATMUL） | [matmul.md](https://pypto.gitcode.com/trouble_shooting/matmul.html#fc4001-err-config-alignment) |
+| **FC0000** ERR_PARAM_INVALID（VECTOR） | [vector.md](https://pypto.gitcode.com/guide/appendix/trouble_shooting/vector.html#fc0000-err-param-invalid) |
+| **FC0001** ERR_PARAM_DTYPE_UNSUPPORTED（VECTOR） | [vector.md](https://pypto.gitcode.com/guide/appendix/trouble_shooting/vector.html#fc0001-err-param-dtype-unsupported) |
+| **FC1000** ERR_CONFIG_TILE（VECTOR） | [vector.md](https://pypto.gitcode.com/guide/appendix/trouble_shooting/vector.html#fc1000-err-config-tile) |
+| **FC1001** ERR_CONFIG_ALIGNMENT（VECTOR） | [vector.md](https://pypto.gitcode.com/guide/appendix/trouble_shooting/vector.html#fc1001-err-config-alignment) |
+| **FC3000** ERR_PARAM_INVALID（MATMUL） | [matmul.md](https://pypto.gitcode.com/guide/appendix/trouble_shooting/matmul.html#fc3000-err-param-invalid) |
+| **FC3001** ERR_PARAM_MISMATCH（MATMUL） | [matmul.md](https://pypto.gitcode.com/guide/appendix/trouble_shooting/matmul.html#fc3001-err-param-mismatch) |
+| **FC4000** ERR_CONFIG_TILE（MATMUL） | [matmul.md](https://pypto.gitcode.com/guide/appendix/trouble_shooting/matmul.html#fc4000-err-config-tile) |
+| **FC4001** ERR_CONFIG_ALIGNMENT（MATMUL） | [matmul.md](https://pypto.gitcode.com/guide/appendix/trouble_shooting/matmul.html#fc4001-err-config-alignment) |
 
 ---
 
