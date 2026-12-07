@@ -16,7 +16,6 @@ Workspace packs Q, inverse RMS and range flags at 512-byte-aligned boundaries.
 import dataclasses
 import math
 import torch
-import pypto
 import pypto_pro.language as pl
 from pypto_pro.language import Vf as vf
 from pypto_pro.runtime.tilingkey import TilingKeyField
@@ -5382,6 +5381,5 @@ def mega_mhc(
         sinkhorn_eps,
         rmsnorm_eps,
     )
-    with pypto.options(pass_options={'enable_slice': False}):
-        mega_mhc_kernel[None, cfg['workers'], cfg['tiling_key']](*inputs, *outputs, workspace, tiling)
+    mega_mhc_kernel[None, cfg['workers'], cfg['tiling_key']](*inputs, *outputs, workspace, tiling)
     return outputs

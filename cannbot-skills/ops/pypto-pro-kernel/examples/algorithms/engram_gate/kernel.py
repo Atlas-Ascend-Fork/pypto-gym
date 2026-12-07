@@ -25,7 +25,6 @@ by 187264 bytes on the public route. There is no GM intermediate workspace.
 import math
 
 import torch
-import pypto
 import pypto_pro.language as pl
 from pypto_pro.language import Vf as vf
 from pypto_pro.runtime.platform import get_platform_info
@@ -226,24 +225,23 @@ def _launch(x, key, value, weight, image_mask, y, eps, clamp_value, slots=None):
         Exact=int(dim == width),
         Mask=int(image_mask is not None),
     )
-    with pypto.options(pass_options={"enable_slice": False}):
-        engram_gate_kernel[None, workers, route](
-            x,
-            key,
-            value,
-            weight,
-            x if image_mask is None else image_mask,
-            y,
-            t,
-            hc,
-            dim,
-            1.0 / dim,
-            dim**-0.5,
-            eps,
-            clamp_value,
-            key.stride(0),
-            value.stride(0),
-        )
+    engram_gate_kernel[None, workers, route](
+        x,
+        key,
+        value,
+        weight,
+        x if image_mask is None else image_mask,
+        y,
+        t,
+        hc,
+        dim,
+        1.0 / dim,
+        dim**-0.5,
+        eps,
+        clamp_value,
+        key.stride(0),
+        value.stride(0),
+    )
 
 
 def engram_gate_wrapper(

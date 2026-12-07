@@ -66,7 +66,6 @@ import dataclasses
 import threading
 from collections import OrderedDict
 
-import pypto
 import pypto_pro.language as pl
 import torch
 import torch_npu
@@ -3027,10 +3026,9 @@ def launch_kernel(
         workspace,
         tiling,
     )
-    with pypto.options(pass_options={"enable_slice": False}):
-        atten_epilogue_kernel[
-            None, info.cube_core_num, tiling_key_for(t, info.cube_core_num)
-        ](*args)
+    atten_epilogue_kernel[
+        None, info.cube_core_num, tiling_key_for(t, info.cube_core_num)
+    ](*args)
 
 
 def atten_epilogue(o, woa, wob, descale_woa, descale_wob, rope_sin, rope_cos, out):

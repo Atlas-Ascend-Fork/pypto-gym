@@ -31,7 +31,6 @@ import threading
 
 import torch
 import torch_npu
-import pypto
 import pypto_pro.language as pl
 from pypto_pro.language import Vf as vf
 from pypto_pro.runtime.platform import get_platform_info
@@ -1195,10 +1194,9 @@ def _launch(
         t,
         padded,
     )
-    with pypto.options(pass_options={"enable_slice": False}):
-        attn_epilogue_kernel[
-            None, info.cube_core_num, _tiling_key(t, info.cube_core_num)
-        ](*args)
+    attn_epilogue_kernel[
+        None, info.cube_core_num, _tiling_key(t, info.cube_core_num)
+    ](*args)
 
 
 def attn_epilogue(o, woa, wob, descale_woa, descale_wob, rope_sin, rope_cos):  # noqa: E741 - Evaluator API.

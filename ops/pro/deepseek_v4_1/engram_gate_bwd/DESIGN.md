@@ -100,7 +100,6 @@ UB 总量 253952 B，实际使用 **209920 B**（82.7%）。需要搬入搬出�
 | `grad_weight` 在 host 侧合并 16 份 partial | 框架没有跨核原子加。16 份 partial 是 `[16, hc, dim]` 的 FP32，合并只读 16 行，开销可忽略。 |
 | `@pl.jit(auto_mutex=True)` + `make_tile_group` | 让框架按 buffer 槽位自动插入 MTE2→V→MTE3 的顺序，kernel 里不写显式屏障，也就不容易写出漏屏障的静默错误。 |
 | kernel 内**只发一个 kernel**，host 只做校验/分配/launch | 避免多 kernel 串联带来的额外下发开销；`1/sqrt(dim)` 与 `1/dim` 也在 kernel 内由 `dim` 推出，host 只传形状。 |
-| `pass_options={"enable_slice": False}` | 与同族的 pypto-pro 正向算子 `engram_gate` 保持一致（该算子同样用这个 launch 选项）。 |
 
 ## 流水设计
 
