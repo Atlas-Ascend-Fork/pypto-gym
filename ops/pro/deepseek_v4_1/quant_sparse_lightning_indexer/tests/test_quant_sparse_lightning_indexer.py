@@ -332,6 +332,9 @@ def _make_inputs(
     signed_weights=False,
     uniform_scale=False,
     compression_ratio=None,
+    pool_pages=None,
+    table_width=None,
+    sorted_candidates=False,
 ):
     generator = torch.Generator().manual_seed(20260929)
     typical = query_lengths is not None
@@ -366,13 +369,34 @@ def _make_inputs(
     if layout == "TND":
         k, ks = (torch.cat(logical_keys), torch.cat(logical_scales))
     else:
-        max_pages = (max(key_lengths) + page_size - 1) // page_size
-        pages = len(key_lengths) * max_pages
-        table = (
-            torch.randperm(pages, generator=generator)
-            .int()
-            .reshape(len(key_lengths), max_pages)
+        used_pages = [(length + page_size - 1) // page_size for length in key_lengths]
+        max_pages = table_width if table_width is not None else max(used_pages)
+        assert max_pages >= max(used_pages)
+        pages = (
+            pool_pages
+            if pool_pages is not None
+            else len(key_lengths) * max_pages
         )
+        if pool_pages is None:
+            table = (
+                torch.randperm(pages, generator=generator)
+                .int()
+                .reshape(len(key_lengths), max_pages)
+            )
+        else:
+            # Shared full-network pool: every batch owns one contiguous,
+            # ascending run of physical pages, exactly like a paged KV allocator.
+            # The padded tail of the block table keeps page 0 and is never
+            # dereferenced because candidates and visibility stay below the
+            # per-batch used length.
+            table = torch.zeros((len(key_lengths), max_pages), dtype=torch.int32)
+            cursor = 0
+            for batch, used in enumerate(used_pages):
+                table[batch, :used] = torch.arange(
+                    cursor, cursor + used, dtype=torch.int32
+                )
+                cursor += used
+            assert cursor <= pool_pages
         k = torch.zeros((pages, page_size, 1, 64), dtype=torch.uint8)
         ks = torch.full((pages, page_size, 1, 2, 2), 127, dtype=torch.uint8)
         for batch, length in enumerate(key_lengths):
@@ -419,6 +443,8 @@ def _make_inputs(
             chosen = torch.randperm(count, generator=generator)[
                 :min(CANDIDATE_CAPACITY, max(1, count - 5))
             ].int()
+            if sorted_candidates:
+                chosen = chosen.sort().values
             if sparse and (not typical) and (start + row == 1):
                 chosen = chosen[:0]
             candidate_ids[start + row, 0, :chosen.numel()] = chosen
@@ -508,6 +534,9 @@ def _check_kernel(
     query_lengths=None,
     signed_weights=False,
     uniform_scale=False,
+    pool_pages=None,
+    table_width=None,
+    sorted_candidates=False,
 ):
     data = _make_inputs(
         layout,
@@ -521,6 +550,9 @@ def _check_kernel(
         query_lengths=query_lengths,
         signed_weights=signed_weights,
         uniform_scale=uniform_scale,
+        pool_pages=pool_pages,
+        table_width=table_width,
+        sorted_candidates=sorted_candidates,
     )
     if empty is not None:
         if empty == "query":
@@ -644,6 +676,53 @@ def test_typical_case(batch_size, query_length, key_length):
         key_lengths=(key_length,) * batch_size,
         signed_weights=True,
         uniform_scale=True,
+    )
+
+
+@pytest.mark.parametrize(
+    "batch_size,query_length,key_length,pool_pages,table_width",
+    [
+        pytest.param(
+            16, 6, 131072, 74235, 8192,
+            id="b16_s1_6_t96_fullpool_wide_table",
+        )
+    ],
+)
+def test_network_fullpool_wide_table(
+    batch_size, query_length, key_length, pool_pages, table_width
+):
+    """Network run captured in kernel_details_reindex.xlsx (row 12).
+
+    Row 12 is the PA_BBND/128 sparse-candidate path at the network shape:
+    q/w/descale_q carry T=96 rows and cu_seqlens_q has 17 entries, i.e. B=16
+    with 6 query rows per batch. k is the full-network pool [74235,16,544] and
+    block_table is the padded [16,8192] table; its width exceeds
+    PA_TABLE_CACHE_ENTRIES (2048), so the kernel takes the uncached page-table
+    path (rt_table_cached=0) that no other PA case reaches. The [96,1,512]
+    indices output fixes topk=512, output_idx_offset is the [96,1] input, and
+    both return_value modes are exercised (the pto_bnn twin of this suite
+    splits them into `_no_values` / `_with_values`). The profile has no
+    attribute column; mask_mode=3 / cmp_ratio=2 is the causal-compressed
+    configuration of this network and of the `typical` scenario, so the same
+    attributes are used here (with a zero cmp_residual_k, as in `typical`).
+
+    Candidate blocks are emitted in ascending order, as the network's upstream
+    indexer stage does. This matters on the uncached-table path: it computes
+    addresses in candidate order and feeds them to the paired-record DMA, which
+    requires the second record of every pair to sit at a higher address.
+    """
+    _check_kernel(
+        "PA_BBND",
+        128,
+        3,
+        sparse=True,
+        query_lengths=(query_length,) * batch_size,
+        key_lengths=(key_length,) * batch_size,
+        signed_weights=True,
+        uniform_scale=True,
+        pool_pages=pool_pages,
+        table_width=table_width,
+        sorted_candidates=True,
     )
 
 
