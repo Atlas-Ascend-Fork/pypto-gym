@@ -519,3 +519,93 @@ def test_fused_matches_two_kernel_dispatch(storage_mode, group_size, with_scale)
         op.FUSED_T_MAX = prev
 
     assert torch.equal(two.cpu(), fused.cpu()), _mismatch(two.cpu(), fused.cpu(), "fused vs two")
+
+
+# ---------------------------------------------------------------------------
+# Host tiling 回归：Host 选出的每个 tiling key 都必须落在内核 FusedKey 接受集合内
+# （避免 Host 请求内核未生成的 M/N/K 特化；见 G.TES.01 评审意见）。
+# 纯 CPU，无 NPU。选择规则与 op_host/indexer_prologue_k_plan.h 保持一致。
+# ---------------------------------------------------------------------------
+def _host_next_pow2(value, cap=2048):
+    c = 32
+    while c < value:
+        c <<= 1
+    return min(c, cap)
+
+
+def _host_fused_key(t, head_dim, dim, block_dim):
+    """复现 op_host 的 N/K/M/DimCap 选择与位序无关的取值（返回具名 dict）。"""
+    # ChooseBaseN（小 T 阶梯）
+    if dim % 64 == 0:
+        if t <= 16:
+            base_n = 16
+        elif t <= 32:
+            base_n = 32
+        elif t <= 64:
+            base_n = 64
+        else:
+            base_n = 128 if dim % 128 == 0 else 64
+    else:
+        base_n = 16
+    # ChooseBaseK（小 T 放大 K=256）
+    if t <= 64 and head_dim % 256 == 0 and base_n <= 64:
+        base_k = 256
+    else:
+        base_k = 128 if head_dim % 128 == 0 else 16
+    # NModeOfBaseN / KModeOfBaseK
+    nmode = 0 if base_n == 128 else (1 if base_n == 64 else (2 if base_n == 16 else 3))
+    kmode = 0 if base_k == 128 else (2 if base_k == 256 else 1)
+    dim_cap = max(512, _host_next_pow2(dim))
+    # ChooseMMode（大 M 仅在宽 N(128)+K(128) 时允许，否则回退 0）
+    if base_n != 128 or base_k != 128:
+        mmode = 0
+    else:
+        ntiles = (dim + base_n - 1) // base_n
+        if t <= 128:
+            mmode = 0
+        elif ((t + 63) // 64) * ntiles <= block_dim:
+            mmode = 1
+        else:
+            mmode = 2
+    return {"NMode": nmode, "KMode": kmode, "DimCap": dim_cap, "MMode": mmode}
+
+
+def test_host_tiling_key_accepted_by_kernel():
+    """合法形状 + 不同 grid 下，Host 选出的 key 都必须被内核 FusedKey 接受。"""
+    import indexer_prologue_k as deliv
+    from pypto_pro.runtime.tilingkey import TilingKeySchema
+
+    schema = TilingKeySchema(deliv.FusedKey)
+    t_list = [1, 15, 16, 17, 32, 33, 64, 65, 96, 128, 129, 200, 512, 1024, 2048]
+    h_list = [16, 48, 128, 256, 512, 7168]
+    d_list = [32, 64, 96, 128, 192, 256, 512, 1024, 2048]
+    block_dims = [20, 24, 28, 32, 56, 64]
+
+    checked = 0
+    for t in t_list:
+        for h in h_list:
+            for d in d_list:
+                for bd in block_dims:
+                    key = _host_fused_key(t, h, d, bd)
+                    # 不合法会在 validate_concrete 抛 InvalidVal（含 is_valid）
+                    schema.validate_concrete(key)
+                    checked += 1
+    assert checked == len(t_list) * len(h_list) * len(d_list) * len(block_dims)
+
+    # 评审给出的三个对照形状（grid=32）
+    assert _host_fused_key(129, 128, 192, 32) == {"NMode": 1, "KMode": 0, "DimCap": 512, "MMode": 0}
+    schema.validate_concrete(_host_fused_key(129, 128, 192, 32))
+    assert _host_fused_key(129, 48, 128, 32) == {"NMode": 0, "KMode": 1, "DimCap": 512, "MMode": 0}
+    schema.validate_concrete(_host_fused_key(129, 48, 128, 32))
+    assert _host_fused_key(129, 128, 128, 32) == {"NMode": 0, "KMode": 0, "DimCap": 512, "MMode": 1}
+    schema.validate_concrete(_host_fused_key(129, 128, 128, 32))
+
+
+def test_host_mmode_falls_back_for_narrow_n_or_k():
+    """大 M(MMode!=0) 只在宽 N(128)+K(128) 出现；其余 N/K 组合一律回退 MMode=0。"""
+    # baseN 非 128（D=192,T 大 -> baseN=64）
+    assert _host_fused_key(200, 5120, 192, 32)["MMode"] == 0
+    # baseK 非 128（H=48）
+    assert _host_fused_key(200, 48, 512, 32)["MMode"] == 0
+    # 宽 N+K 且 T>128 才会选大 M
+    assert _host_fused_key(200, 5120, 512, 32)["MMode"] in (1, 2)

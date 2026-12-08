@@ -52,6 +52,8 @@ token 的结果为准。
 
 __all__ = ["indexer_prologue_k_wrapper"]
 
+from dataclasses import dataclass
+
 import torch
 
 import pypto_pro.language as pl
@@ -122,6 +124,45 @@ def projection_axes(index_head_dim, head_dim):
 # base_n / base_k 类别 -> TilingKey 取值（投影 L1 tile 的编译期形状）。
 _N_MODE = {BASE_N_WIDE: 0, BASE_N: 1, NZ_ALIGN: 2}
 _K_MODE = {BASE_K: 0, NZ_ALIGN: 1}
+
+
+# 自适应投影 M tile 候选（16 的整数倍；L0C FP32 acc 约束 M*base_n*4 <= 128KB，
+# base_n<=128 时 M<=256，这里封顶 128）。
+FUSED_M_SMALL = BASE_M        # 16：小 T / 固定开销主导
+FUSED_M_ONE_WAVE = 64         # 64：单波内摊销 wk 重读，仍能填满核
+FUSED_M_MULTI_WAVE = 128      # 128：多波不可避免时的上限（减小每波 M tile 数）
+FUSED_M_SMALL_ROWS = 128      # 低于此行数留在 M=16（冷启动欠并行，T<=120 放大 M 会退化）
+
+# 小 T 的窄 N tile 阈值：T<=64 时投影改用 base_n=64（n_tiles 翻倍、每核搬入的 wk 更少，
+# 降低投影的 MTE2/延迟墙）。N 切块不影响 K 累加顺序，输出逐字节不变。
+FUSED_N64_T_MAX = 64
+
+
+def choose_fused_m_tile(total_rows, n_tiles, num_cores):
+    """按「波次/占用」自适应融合 kernel 的投影 M tile。
+
+    投影阶段是 MTE2（GM→L1）Bound：``wk`` 每个 M tile 都要重读一次，故更大的 M
+    tile 能把 wk 的搬入摊到更多行上、显著降低 GM→L1 流量。但 M 过大会让
+    ``ceil(T/M)*n_tiles`` 的 tile 数不足一波而空转核。实测（32 cube / 64 vector，
+    ``D=512`` → ``n_tiles=4``）的最优档位：
+
+    - ``T < 128``：``M=16``（固定开销主导 + 冷启动欠并行，行数太少，放大反而退化）；
+    - ``M=64`` 时 tile 数仍能压在一波内（``ceil(T/64)*n_tiles <= num_cores``）：
+      ``M=64``（摊销 wk 且占满核；T≈96..480 区间最优）；
+    - 否则：``M=128``（多波已不可避免，用更大 M 摊流量；T>=576 最优）。
+
+    用运行期 grid 与 ``n_tiles`` 表达，可泛化到其它核数/形状。
+    """
+    cores = max(1, int(num_cores))
+    ntiles = max(1, int(n_tiles))
+    # ``<=``（非 ``<``）：T==FUSED_M_SMALL_ROWS 若走 M=64 只产生 ceil(T/64)*n_tiles
+    # 个 tile（如 T=128、n_tiles=4 仅 8 个），远不足以填满 32 核 → 严重欠并行。留 M=16
+    # 得到 32 个 tile 满核，反而更快。其余 T 不受影响。
+    if total_rows <= FUSED_M_SMALL_ROWS:
+        return FUSED_M_SMALL
+    if _ceil_div(total_rows, FUSED_M_ONE_WAVE) * ntiles <= cores:
+        return FUSED_M_ONE_WAVE
+    return FUSED_M_MULTI_WAVE
 
 
 class IndexerProjectionKey:
@@ -472,6 +513,59 @@ def make_postprocess_kernel(
 # ================================================================
 #  单 kernel 融合（Cube 投影 → MIX 全局屏障 → Vector 后处理）
 # ================================================================
+def _validate_fused_threads(dim):
+    """融合 SIMT 线程数必须是 32 的正整数倍且不超过 2048。"""
+    if dim > 2048 or dim % FP4_GROUP_SIZE != 0:
+        raise ValueError(f"fused threads must be a positive multiple of 32 and <= 2048, got {dim}")
+
+
+def _resolve_projection_tiles(total_rows, head_dim, index_head_dim):
+    """选投影 tile ``(base_n, base_k, n_tiles, k_tiles)``：小 T 的 N/K 阶梯 + 整除校验。
+
+    小 T 阶梯化 N tile：``n_tiles`` 越多，每核搬入的 wk 越少、投影延迟墙越低；但 m_tiles>1
+    时过多 tile 会爆多波并放大 A 重读。实测整算子最优阶梯（D%64==0 时 16/32/64 均合法）：
+    T<=16 -> 16（m_tiles=1，32 个 n-tile 占满 32 核）；17..32 -> 32；33..64 -> 64；T>64 -> 128。
+    小 T（base_n<=64）再把 K tile 放大到 256，K 循环减半、降低逐拍标量开销并放大 MTE2 粒度
+    （实测 T=35..64 快 15–18%）；仅限小 T，避免大 T 的 [256,128] 超片上 Mat 容量。
+    以上均不改变 K 累加顺序，输出逐字节不变。
+    """
+    base_n, base_k, n_tiles, k_tiles = projection_axes(index_head_dim, head_dim)
+    if total_rows <= FUSED_N64_T_MAX and index_head_dim % BASE_N == 0:
+        if total_rows <= 16 and index_head_dim % NZ_ALIGN == 0:
+            base_n = NZ_ALIGN
+        elif total_rows <= 32:
+            base_n = 32
+        else:
+            base_n = BASE_N
+        n_tiles = _ceil_div(index_head_dim, base_n)
+    if total_rows <= FUSED_N64_T_MAX and base_n <= BASE_N and head_dim % 256 == 0:
+        base_k = 256
+        k_tiles = _ceil_div(head_dim, base_k)
+    if index_head_dim % base_n != 0 or head_dim % base_k != 0:
+        raise ValueError(
+            f"projection tiles must divide shape: D={index_head_dim}%{base_n}, "
+            f"H={head_dim}%{base_k}")
+    return base_n, base_k, n_tiles, k_tiles
+
+
+def _mode_geometry(storage_mode, group_size, cache_slots, value_bytes):
+    """统一 mode0/mode1 的 owner/dest 常量；mode0 视作 G=1 的退化情形，kernel 内无需 mode 分支。"""
+    g_eff = 1 if storage_mode == 0 else group_size
+    raw_eff = int(cache_slots) * g_eff
+    scale_base = 0 if storage_mode == 0 else group_size * value_bytes
+    return g_eff, raw_eff, scale_base
+
+
+def _cache_geometry(dim, storage_mode, group_size, write_scale_cache):
+    """返回 ``(write_actual_scale, scale_boxes, cache_width)``。"""
+    value_bytes = dim // E2M1_VALUES_PER_BYTE
+    scale_bytes = dim // FP4_GROUP_SIZE
+    write_actual_scale = storage_mode == 0 and write_scale_cache
+    scale_boxes = scale_bytes if write_actual_scale else 1
+    cache_width = value_bytes if storage_mode == 0 else group_size * (value_bytes + scale_bytes)
+    return write_actual_scale, scale_boxes, cache_width
+
+
 def make_fused_kernel(
     *,
     total_rows,
@@ -484,27 +578,29 @@ def make_fused_kernel(
     cache_blocks,
     cache_slots,
     scan_blocks=0,
+    base_m=None,
 ):
     """构建单 kernel 融合实现：同一 launch 内先做 Cube 投影、经 MIX 屏障后做 Vector 后处理。
 
     与两 kernel 版本相比省一次 kernel 下发与其固定开销（小/中 T 收益明显，约 1.3–2.1×）。
     ``T`` 与 cache 形状因 SIMT 入口要求静态 shape 而固化进本变体（与后处理 kernel 的固化维度一致）。
+    ``base_m`` 为投影 M tile（16 的整数倍）；``None`` 时退回 16 / 调测覆盖。
     """
     dim = int(index_head_dim)
     rd = int(rope_head_dim)
     group_size = int(combined_block_size)
-    raw_block_size = int(cache_slots) * group_size
     tail_start = dim - rd
     value_bytes = dim // E2M1_VALUES_PER_BYTE
     scale_bytes = dim // FP4_GROUP_SIZE
-    write_actual_scale = storage_mode == 0 and write_scale_cache
-    scale_boxes = scale_bytes if write_actual_scale else 1
-    cache_width = value_bytes if storage_mode == 0 else group_size * (value_bytes + scale_bytes)
+    _validate_fused_threads(dim)
     threads = dim
-    if threads > 2048 or threads % FP4_GROUP_SIZE != 0:
-        raise ValueError(f"fused threads must be a positive multiple of 32 and <= 2048, got {threads}")
-
-    base_n, base_k, n_tiles, k_tiles = projection_axes(index_head_dim, head_dim)
+    g_eff, raw_eff, scale_base = _mode_geometry(
+        storage_mode, group_size, cache_slots, value_bytes)
+    write_actual_scale, scale_boxes, cache_width = _cache_geometry(
+        dim, storage_mode, group_size, write_scale_cache)
+    base_n, base_k, n_tiles, k_tiles = _resolve_projection_tiles(
+        total_rows, head_dim, index_head_dim)
+    base_m = BASE_M if base_m is None else int(base_m)
     postprocess_row = _make_postprocess_row(
         dim=dim, rd=rd, storage_mode=storage_mode,
         write_actual_scale=write_actual_scale, threads=threads, tail_start=tail_start)
@@ -532,17 +628,17 @@ def make_fused_kernel(
         with pl.section_cube():
             num_cores = pl.get_block_num()
             core_id = pl.get_block_idx()
-            m_tiles = (total_rows + BASE_M - 1) // BASE_M
+            m_tiles = (total_rows + base_m - 1) // base_m
             total_tiles = m_tiles * n_tiles
             a_l1 = pl.make_tile_group(
-                type=pl.TileType(shape=[BASE_M, base_k], dtype=pl.DT_BF16, target_memory=pl.MemorySpace.Mat),
+                type=pl.TileType(shape=[base_m, base_k], dtype=pl.DT_BF16, target_memory=pl.MemorySpace.Mat),
                 addrs=0, mutex_ids=[0, 1])
             b_l1 = pl.make_tile_group(
                 type=pl.TileType(shape=[base_k, base_n], dtype=pl.DT_BF16,
                                  target_memory=pl.MemorySpace.Mat, layout=pl.ZN),
                 addrs=0x10000, mutex_ids=[2, 3])
             a_left = pl.make_tile_group(
-                type=pl.TileType(shape=[BASE_M, base_k], dtype=pl.DT_BF16,
+                type=pl.TileType(shape=[base_m, base_k], dtype=pl.DT_BF16,
                                  target_memory=pl.MemorySpace.Left, compact=1),
                 addrs=0, mutex_ids=[4, 5])
             b_right = pl.make_tile_group(
@@ -550,34 +646,50 @@ def make_fused_kernel(
                                  target_memory=pl.MemorySpace.Right, compact=1),
                 addrs=0, mutex_ids=[6, 7])
             acc = pl.make_tile_group(
-                type=pl.TileType(shape=[BASE_M, base_n], dtype=pl.DT_FP32,
+                type=pl.TileType(shape=[base_m, base_n], dtype=pl.DT_FP32,
                                  target_memory=pl.MemorySpace.Acc, compact=1),
                 addrs=0, mutex_ids=[8])
             for tile_idx in pl.range(core_id, total_tiles, num_cores):
                 m_idx = tile_idx // n_tiles
                 n_idx = tile_idx % n_tiles
-                valid_m = pl.min(BASE_M, total_rows - m_idx * BASE_M)
                 acc_tile = acc.next()
-                pl.set_validshape(acc_tile, [valid_m, base_n])
-                for k_idx in pl.range(0, k_tiles):
-                    valid_k = pl.min(base_k, head_dim - k_idx * base_k)
-                    a_tile = a_l1.next()
-                    b_tile = b_l1.next()
-                    pl.set_validshape(a_tile, [valid_m, valid_k])
-                    pl.load(a_tile, latent, [m_idx * BASE_M, k_idx * base_k])
-                    pl.set_validshape(b_tile, [valid_k, base_n])
-                    pl.load(b_tile, wk, [n_idx * base_n, k_idx * base_k], order=[1, 0])
-                    left_tile = a_left.next()
-                    right_tile = b_right.next()
-                    pl.set_validshape(left_tile, [valid_m, valid_k])
-                    pl.move(left_tile, a_tile)
-                    pl.set_validshape(right_tile, [valid_k, base_n])
-                    pl.move(right_tile, b_tile)
-                    if k_idx == 0:
-                        pl.matmul(acc_tile, left_tile, right_tile)
-                    else:
-                        pl.matmul_acc(acc_tile, acc_tile, left_tile, right_tile)
-                pl.store(projected, acc_tile, [m_idx * BASE_M, n_idx * base_n])
+                # N/K 已对齐（无尾块）。只有最后一个 M tile 可能不足 base_m，仅它需收紧有效行；
+                # 其余满块整段省去 set_validshape（SCALAR bound 优化）。
+                valid_m = pl.min(base_m, total_rows - m_idx * base_m)
+                if valid_m < base_m:
+                    pl.set_validshape(acc_tile, [valid_m, base_n])
+                    for k_idx in pl.range(0, k_tiles):
+                        a_tile = a_l1.next()
+                        b_tile = b_l1.next()
+                        pl.set_validshape(a_tile, [valid_m, base_k])
+                        pl.load(a_tile, latent, [m_idx * base_m, k_idx * base_k])
+                        pl.set_validshape(b_tile, [base_k, base_n])
+                        pl.load(b_tile, wk, [n_idx * base_n, k_idx * base_k], order=[1, 0])
+                        left_tile = a_left.next()
+                        right_tile = b_right.next()
+                        pl.set_validshape(left_tile, [valid_m, base_k])
+                        pl.move(left_tile, a_tile)
+                        pl.set_validshape(right_tile, [base_k, base_n])
+                        pl.move(right_tile, b_tile)
+                        if k_idx == 0:
+                            pl.matmul(acc_tile, left_tile, right_tile)
+                        else:
+                            pl.matmul_acc(acc_tile, acc_tile, left_tile, right_tile)
+                else:
+                    for k_idx in pl.range(0, k_tiles):
+                        a_tile = a_l1.next()
+                        b_tile = b_l1.next()
+                        pl.load(a_tile, latent, [m_idx * base_m, k_idx * base_k])
+                        pl.load(b_tile, wk, [n_idx * base_n, k_idx * base_k], order=[1, 0])
+                        left_tile = a_left.next()
+                        right_tile = b_right.next()
+                        pl.move(left_tile, a_tile)
+                        pl.move(right_tile, b_tile)
+                        if k_idx == 0:
+                            pl.matmul(acc_tile, left_tile, right_tile)
+                        else:
+                            pl.matmul_acc(acc_tile, acc_tile, left_tile, right_tile)
+                pl.store(projected, acc_tile, [m_idx * base_m, n_idx * base_n])
             # 投影全部落 GM 后，AIC 与 AIV 在 MIX 屏障汇合。
             pl.system.sync_all(core_type=pl.SyncCoreType.MIX)
 
@@ -601,30 +713,29 @@ def make_fused_kernel(
                 addrs=[red_addr], mutex_ids=[4])
             gamma_tile = gamma_g.current()
             pl.load(gamma_tile, gamma, [0, 0])
+            # MIX 向量段：`get_block_idx()` 返回全局 AIV worker 编号 0..num_workers-1，
+            # 每 block 有 sub_num 个 AIV worker，共 base_blocks*sub_num 个。
             block_id = pl.get_block_idx()
-            num_blocks = scan_blocks if scan_blocks > 0 else pl.get_block_num()
+            sub_num = pl.get_subblock_num()
+            base_blocks = scan_blocks if scan_blocks > 0 else pl.get_block_num()
+            # 用全量 worker 编号做归属，让每 block 的两个 AIV 各处理不同 token
+            # （原实现模 base_blocks、仅用 0..base_blocks-1，半数 AIV 空转）。
+            num_workers = base_blocks * sub_num
             # 预取下一个 token 的 cache_index，隐藏标量 GM 读延迟。
             next_cr = pl.getval(cache_index, 0)
             for row in pl.range(0, total_rows):
                 cr = next_cr
-                if row + 1 < total_rows:
-                    next_cr = pl.getval(cache_index, row + 1)
+                # 预取下一 token 的 cache_index（末行夹到自身、读值不用），避免末尾分支。
+                next_cr = pl.getval(cache_index, pl.min(row + 1, total_rows - 1))
                 if cr != -1:
-                    if storage_mode == 0:
-                        owner_key = cr
-                        dest0 = cr // cache_slots
-                        dest1 = cr % cache_slots
-                        data_col = 0
-                        scale_col = 0
-                    else:
-                        block_id_c = cr // raw_block_size
-                        slot = cr % raw_block_size
-                        owner_key = block_id_c * cache_slots + slot // group_size
-                        dest0 = block_id_c
-                        dest1 = slot // group_size
-                        data_col = (slot % group_size) * value_bytes
-                        scale_col = group_size * value_bytes + (slot % group_size) * scale_bytes
-                    if owner_key % num_blocks == block_id:
+                    block_id_c = cr // raw_eff
+                    slot = cr % raw_eff
+                    owner_key = block_id_c * cache_slots + slot // g_eff
+                    dest0 = block_id_c
+                    dest1 = slot // g_eff
+                    data_col = (slot % g_eff) * value_bytes
+                    scale_col = scale_base + (slot % g_eff) * scale_bytes
+                    if owner_key % num_workers == block_id:
                         proj_tile = proj_g.next()
                         norm_tile = norm_g.next()
                         pub_tile = pub_g.next()
@@ -643,6 +754,26 @@ def make_fused_kernel(
 # ================================================================
 _FUSED_CACHE = {}
 _POSTPROCESS_CACHE = {}
+
+
+@dataclass(frozen=True)
+class FusedKernelSpec:
+    """融合 kernel 的编译规格：形状 + 存储配置 + 网格，用作编译缓存键。
+
+    把 ``_get_fused_callable`` 原来的 11 个相关位置参数收拢为具名形式，避免调用处
+    长串同类型实参顺序错位，也便于作为 ``_FUSED_CACHE`` 的哈希键。
+    """
+    total_rows: int
+    head_dim: int
+    index_head_dim: int
+    rope_head_dim: int
+    storage_mode: int
+    combined_block_size: int
+    write_scale_cache: bool
+    cache_blocks: int
+    cache_slots: int
+    scan_blocks: int
+    base_m: int | None = None
 
 
 def get_effective_core_counts():
@@ -739,20 +870,17 @@ def _get_postprocess_callable(total_rows, index_head_dim, rope_head_dim, storage
     return compiled
 
 
-def _get_fused_callable(total_rows, head_dim, index_head_dim, rope_head_dim, storage_mode,
-                        combined_block_size, write_scale_cache, cache_blocks, cache_slots,
-                        scan_blocks):
-    """融合（单 kernel）实现的编译缓存，键与后处理变体一致（另加 head_dim）。"""
-    key = (total_rows, head_dim, index_head_dim, rope_head_dim, storage_mode,
-           combined_block_size, write_scale_cache, cache_blocks, cache_slots, scan_blocks)
-    compiled = _FUSED_CACHE.get(key)
+def _get_fused_callable(spec: FusedKernelSpec):
+    """融合（单 kernel）实现的编译缓存，键为具名规格 ``FusedKernelSpec``。"""
+    compiled = _FUSED_CACHE.get(spec)
     if compiled is None:
         compiled = make_fused_kernel(
-            total_rows=total_rows, head_dim=head_dim, index_head_dim=index_head_dim,
-            rope_head_dim=rope_head_dim, storage_mode=storage_mode,
-            combined_block_size=combined_block_size, write_scale_cache=write_scale_cache,
-            cache_blocks=cache_blocks, cache_slots=cache_slots, scan_blocks=scan_blocks)
-        _FUSED_CACHE[key] = compiled
+            total_rows=spec.total_rows, head_dim=spec.head_dim,
+            index_head_dim=spec.index_head_dim, rope_head_dim=spec.rope_head_dim,
+            storage_mode=spec.storage_mode, combined_block_size=spec.combined_block_size,
+            write_scale_cache=spec.write_scale_cache, cache_blocks=spec.cache_blocks,
+            cache_slots=spec.cache_slots, scan_blocks=spec.scan_blocks, base_m=spec.base_m)
+        _FUSED_CACHE[spec] = compiled
     return compiled
 
 
@@ -822,10 +950,15 @@ def indexer_prologue_k_wrapper(
     if total_rows <= FUSED_T_MAX:
         # ---- 单 kernel 融合：Cube 投影 + MIX 屏障 + Vector 后处理（省一次下发固定开销）----
         fused_grid = _resolve_fused_grid()
-        fused_kernel = _get_fused_callable(
-            total_rows, head_dim, index_head_dim, rope_head_dim, storage_mode,
-            combined_block_size, write_scale_cache, int(k_cache.shape[0]), int(k_cache.shape[1]),
-            fused_grid)
+        # 自适应投影 M tile：按波次/占用选档，降低 wk 的 GM→L1 重复搬入（MTE2 Bound）。
+        n_tiles = projection_axes(index_head_dim, head_dim)[2]
+        base_m = choose_fused_m_tile(total_rows, n_tiles, fused_grid)
+        fused_kernel = _get_fused_callable(FusedKernelSpec(
+            total_rows=total_rows, head_dim=head_dim, index_head_dim=index_head_dim,
+            rope_head_dim=rope_head_dim, storage_mode=storage_mode,
+            combined_block_size=combined_block_size, write_scale_cache=write_scale_cache,
+            cache_blocks=int(k_cache.shape[0]), cache_slots=int(k_cache.shape[1]),
+            scan_blocks=fused_grid, base_m=base_m))
         fused_kernel[None, fused_grid](
             latent, wk, gamma1, rope_sin, rope_cos, cache_index,
             k_cache, scale_arg, projected, float(norm_eps))

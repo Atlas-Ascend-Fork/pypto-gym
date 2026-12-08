@@ -19,8 +19,15 @@ namespace indexer_prologue_k_plan {
 constexpr int64_t BASE_M = 16;
 constexpr int64_t BASE_N_WIDE = 128;
 constexpr int64_t BASE_N = 64;
+constexpr int64_t BASE_N_HALF = 32;
 constexpr int64_t BASE_K = 128;
 constexpr int64_t NZ_ALIGN = 16;
+constexpr int64_t FUSED_K_WIDE = 256;
+constexpr int64_t FUSED_M_SMALL = 16;
+constexpr int64_t FUSED_M_ONE_WAVE = 64;
+constexpr int64_t FUSED_M_MULTI_WAVE = 128;
+constexpr int64_t FUSED_M_SMALL_ROWS = 128;
+constexpr int64_t FUSED_N64_T_MAX = 64;
 constexpr int64_t FP4_GROUP_SIZE = 32;
 constexpr int64_t E2M1_VALUES_PER_BYTE = 2;
 constexpr int64_t CACHE_ABI_DIM2 = 1;
@@ -90,6 +97,70 @@ inline int64_t NModeOf(int64_t baseN)
 inline int64_t KModeOf(int64_t baseK)
 {
     return (baseK == BASE_K) ? 0 : 1;
+}
+
+// 小 T 阶梯化 N tile：与 kernel 侧一致（选择不影响输出，仅 tile 宽度）。
+inline int64_t ChooseBaseN(int64_t t, int64_t dim)
+{
+    if (dim % BASE_N == 0) {
+        if (t <= 16) {
+            return NZ_ALIGN;
+        }
+        if (t <= 32) {
+            return BASE_N_HALF;
+        }
+        if (t <= 64) {
+            return BASE_N;
+        }
+        return (dim % BASE_N_WIDE == 0) ? BASE_N_WIDE : BASE_N;
+    }
+    return NZ_ALIGN;
+}
+
+inline int64_t NModeOfBaseN(int64_t baseN)
+{
+    if (baseN == BASE_N_WIDE) {
+        return 0;
+    }
+    if (baseN == BASE_N) {
+        return 1;
+    }
+    return (baseN == NZ_ALIGN) ? 2 : 3;
+}
+
+inline int64_t ChooseBaseK(int64_t t, int64_t headDim, int64_t baseN)
+{
+    if (t <= FUSED_N64_T_MAX && headDim % FUSED_K_WIDE == 0 && baseN <= BASE_N) {
+        return FUSED_K_WIDE;
+    }
+    return (headDim % BASE_K == 0) ? BASE_K : NZ_ALIGN;
+}
+
+inline int64_t KModeOfBaseK(int64_t baseK)
+{
+    if (baseK == BASE_K) {
+        return 0;
+    }
+    return (baseK == FUSED_K_WIDE) ? 2 : 1;
+}
+
+// 自适应投影 M tile：T<=128 用 M=16 占满核；否则 M=64 若仍一波，否则 M=128。
+// 大 M tile(MMode!=0) 仅在宽 N(BASE_N_WIDE)+K(BASE_K) 的二进制里存在；其余 N/K 组合
+// 必须回退 M=16，否则会请求内核未生成的 tiling key（与 FusedKey.is_valid 对齐）。
+inline int64_t ChooseMMode(int64_t t, int64_t dim, int64_t baseN, int64_t baseK,
+                          int64_t blockDim)
+{
+    if (baseN != BASE_N_WIDE || baseK != BASE_K) {
+        return 0;
+    }
+    int64_t ntiles = CeilDiv(dim, baseN);
+    if (t <= FUSED_M_SMALL_ROWS) {
+        return 0;
+    }
+    if (CeilDiv(t, FUSED_M_ONE_WAVE) * ntiles <= blockDim) {
+        return 1;
+    }
+    return 2;
 }
 
 } // namespace indexer_prologue_k_plan

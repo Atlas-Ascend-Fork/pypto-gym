@@ -154,11 +154,10 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
         }
     }
 
-    const int64_t baseN = (dim % BASE_N_WIDE == 0) ? BASE_N_WIDE
-        : ((dim % BASE_N == 0) ? BASE_N : NZ_ALIGN);
-    const int64_t baseK = (headDim % BASE_K == 0) ? BASE_K : NZ_ALIGN;
-    const int64_t nmode = (baseN == BASE_N_WIDE) ? 0 : ((baseN == BASE_N) ? 1 : 2);
-    const int64_t kmode = (baseK == BASE_K) ? 0 : 1;
+    const int64_t baseN = ChooseBaseN(t, dim);
+    const int64_t baseK = ChooseBaseK(t, headDim, baseN);
+    const int64_t nmode = NModeOfBaseN(baseN);
+    const int64_t kmode = KModeOfBaseK(baseK);
     const int64_t dimCap = std::max<int64_t>(512, NextPow2(dim));
 
     IndexerPrologueKFusedTilingData tilingData;
@@ -184,8 +183,9 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
     if (blockDim <= 0) {
         blockDim = 1;
     }
+    const int64_t mmode = ChooseMMode(t, dim, baseN, baseK, blockDim);
 
-    context->SetTilingKey(nmode | (kmode << 2) | (DimCapIndex(dimCap) << 3));
+    context->SetTilingKey(nmode | (kmode << 2) | (DimCapIndex(dimCap) << 4) | (mmode << 6));
     tilingData.SaveToBuffer(context->GetRawTilingData()->GetData(),
                             context->GetRawTilingData()->GetCapacity());
     context->GetRawTilingData()->SetDataSize(tilingData.GetDataSize());

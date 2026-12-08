@@ -23,7 +23,7 @@ FP4_GROUP_SIZE = 32
 E2M1_VALUES_PER_BYTE = 2
 CACHE_ABI_DIM2 = 1
 
-_N_MODE = {BASE_N_WIDE: 0, BASE_N: 1, NZ_ALIGN: 2}
+_N_MODE = {BASE_N_WIDE: 0, BASE_N: 1, NZ_ALIGN: 2, 32: 3}
 _K_MODE = {BASE_K: 0, NZ_ALIGN: 1}
 
 
@@ -40,9 +40,21 @@ def projection_axes(index_head_dim, head_dim):
 class FusedKey:
     """Delivery tiling key: projection tile classes and the postprocess DimCap."""
 
-    NMode = TilingKeyField(bits=2, values=[0, 1, 2])
-    KMode = TilingKeyField(bits=1, values=[0, 1])
+    NMode = TilingKeyField(bits=2, values=[0, 1, 2, 3])
+    KMode = TilingKeyField(bits=2, values=[0, 1, 2])
     DimCap = TilingKeyField(bits=2, values=[512, 1024, 2048])
+    MMode = TilingKeyField(bits=2, values=[0, 1, 2])
+
+    @classmethod
+    def is_valid(cls, key):
+        nmode, kmode, _dimcap, mmode = key
+        # base_k=256 仅限窄 N tile(base_n<=64) 且小 T 路径(M=16)。
+        if kmode == 2 and (nmode == 0 or mmode != 0):
+            return False
+        # 大 M tile(base_m>=64) 仅用于宽 N tile(128)、base_k=128 的中大 T。
+        if mmode != 0 and (nmode != 0 or kmode != 0):
+            return False
+        return True
 
 
 @dataclasses.dataclass
@@ -193,22 +205,32 @@ def indexer_prologue_k_kernel(
         base_n = BASE_N_WIDE
     elif NMode == 1:
         base_n = BASE_N
+    elif NMode == 3:
+        base_n = 32
     else:
         base_n = NZ_ALIGN
     if KMode == 0:
         base_k = BASE_K
+    elif KMode == 2:
+        base_k = 256
     else:
         base_k = NZ_ALIGN
+    if MMode == 0:
+        base_m = BASE_M
+    elif MMode == 1:
+        base_m = 64
+    else:
+        base_m = 128
     n_tiles = (dim + base_n - 1) // base_n
     k_tiles = (head_dim + base_k - 1) // base_k
 
     with pl.section_cube():
         num_cores = pl.get_block_num()
         core_id = pl.get_block_idx()
-        m_tiles = (t + BASE_M - 1) // BASE_M
+        m_tiles = (t + base_m - 1) // base_m
         total_tiles = m_tiles * n_tiles
         a_l1 = pl.make_tile_group(
-            type=pl.TileType(shape=[BASE_M, base_k], dtype=pl.DT_BF16,
+            type=pl.TileType(shape=[base_m, base_k], dtype=pl.DT_BF16,
                              target_memory=pl.MemorySpace.Mat),
             addrs=0, mutex_ids=[0, 1])
         b_l1 = pl.make_tile_group(
@@ -216,7 +238,7 @@ def indexer_prologue_k_kernel(
                              target_memory=pl.MemorySpace.Mat, layout=pl.ZN),
             addrs=0x10000, mutex_ids=[2, 3])
         a_left = pl.make_tile_group(
-            type=pl.TileType(shape=[BASE_M, base_k], dtype=pl.DT_BF16,
+            type=pl.TileType(shape=[base_m, base_k], dtype=pl.DT_BF16,
                              target_memory=pl.MemorySpace.Left, compact=1),
             addrs=0, mutex_ids=[4, 5])
         b_right = pl.make_tile_group(
@@ -224,13 +246,13 @@ def indexer_prologue_k_kernel(
                              target_memory=pl.MemorySpace.Right, compact=1),
             addrs=0, mutex_ids=[6, 7])
         acc = pl.make_tile_group(
-            type=pl.TileType(shape=[BASE_M, base_n], dtype=pl.DT_FP32,
+            type=pl.TileType(shape=[base_m, base_n], dtype=pl.DT_FP32,
                              target_memory=pl.MemorySpace.Acc, compact=1),
             addrs=0, mutex_ids=[8])
         for tile_idx in pl.range(core_id, total_tiles, num_cores):
             m_idx = tile_idx // n_tiles
             n_idx = tile_idx % n_tiles
-            valid_m = pl.min(BASE_M, t - m_idx * BASE_M)
+            valid_m = pl.min(base_m, t - m_idx * base_m)
             acc_tile = acc.next()
             pl.set_validshape(acc_tile, [valid_m, base_n])
             for k_idx in pl.range(0, k_tiles):
@@ -238,7 +260,7 @@ def indexer_prologue_k_kernel(
                 a_tile = a_l1.next()
                 b_tile = b_l1.next()
                 pl.set_validshape(a_tile, [valid_m, valid_k])
-                pl.load(a_tile, latent, [m_idx * BASE_M, k_idx * base_k])
+                pl.load(a_tile, latent, [m_idx * base_m, k_idx * base_k])
                 pl.set_validshape(b_tile, [valid_k, base_n])
                 pl.load(b_tile, wk, [n_idx * base_n, k_idx * base_k], order=[1, 0])
                 left_tile = a_left.next()
@@ -251,7 +273,7 @@ def indexer_prologue_k_kernel(
                     pl.matmul(acc_tile, left_tile, right_tile)
                 else:
                     pl.matmul_acc(acc_tile, acc_tile, left_tile, right_tile)
-            pl.store(projected, acc_tile, [m_idx * BASE_M, n_idx * base_n])
+            pl.store(projected, acc_tile, [m_idx * base_m, n_idx * base_n])
         pl.system.sync_all(core_type=pl.SyncCoreType.MIX)
 
     with pl.section_vector():
@@ -318,7 +340,8 @@ def indexer_prologue_k_kernel(
         pl.set_validshape(gamma_tile, [1, dim])
         pl.load(gamma_tile, gamma, [0, 0])
         block_id = pl.get_block_idx()
-        num_blocks = pl.get_block_num()
+        sub_num = pl.get_subblock_num()
+        num_workers = pl.get_block_num() * sub_num
         next_cr = pl.getval(cache_index, 0)
         for row in pl.range(0, t):
             cr = next_cr
@@ -342,7 +365,7 @@ def indexer_prologue_k_kernel(
                     dest1 = slot // group_size
                     data_col = (slot % group_size) * value_bytes
                     scale_col = group_size * value_bytes + (slot % group_size) * scale_bytes
-                if owner_key % num_blocks == block_id:
+                if owner_key % num_workers == block_id:
                     proj_tile = proj_g.next()
                     norm_tile = norm_g.next()
                     pub_tile = pub_g.next()
