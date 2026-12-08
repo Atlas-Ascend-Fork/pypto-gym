@@ -149,25 +149,18 @@ pypto-gym/
 │       ├── download_hf_model.py             # HuggingFace 模型下载
 │       ├── runtime_patch.py                 # PyPTO 运行时补丁覆盖层生成
 │       ├── bench_qwen3_1_7b.sh              # Qwen3-1.7B 基准脚本
-│       ├── deepseek-v2-lite-chat/           # DeepSeek V2 Lite Chat
 │       ├── gemma4_31b_it/                   # Gemma4-31B-it
 │       ├── gutenocr_3b/                     # GutenOCR-3B
 │       ├── kimi_linear_48b_a3b/             # Kimi-Linear-48B-A3B
 │       ├── llada2_moe/                      # LLaDA2-MoE
 │       ├── minimax/                         # MiniMax M2.7
 │       ├── openpangu_v5_7b/                 # openPangu-Embedded-7B
-│       ├── phi_3_mini_4k_instruct/          # Phi-3-mini-4k-instruct
 │       ├── qwen3_1_7b/                      # Qwen3-1.7B
-│       ├── qwen3_5_9b/                      # Qwen3.5-9B
-│       ├── qwen3_6_27b/                     # Qwen3.6-27B
-│       ├── qwen3_vl_8b_instruct_unredacted_max/  # Qwen3-VL-8B
-│       ├── spatial_ssrl_3b/                 # Spatial SSRL 3B
 │       └── sample_inputs/                   # 公共样例输入
 ├── ops/                                     # 算子样例根目录
 │   ├── pypto_tensor/                        # Tile 算子实现（整改中，后续将更名为tensor）
 │   │   ├── arctic/                          # Arctic LSTM Speculator
 │   │   ├── common_utils/                    # 公共工具（对比、日志、设备查询等）
-│   │   ├── deepseek_v2_lite_chat/           # DeepSeek V2 Lite Chat MLA Prolog
 │   │   ├── deepseek_v32_exp/                # DeepSeek V3.2 MLA / Sparse Attention / Lightning Indexer
 │   │   ├── deepseek_v4/                     # DeepSeek V4 MLA / Compressor / Window Attention
 │   │   ├── deepseek_v4_1/                   # DeepSeek V4.1 CSA2 Compressor
@@ -181,20 +174,18 @@ pypto-gym/
 │   │   ├── minimax/                         # MiniMax M2.7 MoE Grouped GEMM
 │   │   ├── mtgr_segment_attention/          # MTGR Ragged Segment Attention
 │   │   ├── openpangu_v5_7b/                 # openPangu-Embedded-7B 整层融合（单层 BSH）
-│   │   ├── phi_3_mini_4k_instruct/          # Phi-3-mini-4k-instruct RMSNorm
 │   │   ├── qat/                             # 量化感知训练（对称/非对称，per-tensor/channel/group）
 │   │   ├── qwen3_1_7b/                      # Qwen3-1.7B RMSNorm + RoPE
 │   │   ├── qwen3_5/                         # Qwen3.5 GDR 前向/反向
 │   │   ├── qwen3_next/                      # Qwen3-Next Gated Delta Rule
-│   │   ├── qwen3_vl_8b_instruct_unredacted_max/  # Qwen3-VL-8B RMSNorm
-│   │   ├── spatial_ssrl_3b/                 # Spatial SSRL 3B RMSNorm + RoPE
 │   │   └── experimental/                    # 实验性算子
 │   ├── pypto_pro/                           # PyPTO Pro 算子（整改中，后续将合并到pro）
 │   └── pro/                                 # Pro 二进制交付算子（op_host / op_kernel / tests）
 │       ├── deepseek_v4_1/                   # DeepSeek V4.1 IFA Pro 算子
 │       ├── kimi_k3/                         # Kimi K3 KDA / MLA 系列
 │       ├── ling_3_1_flash/                  # Ling 3.1 Flash KDA 二进制算子
-│       ├── experimental/                    # 实验性 Pro 二进制算子（conv / flex_attention）
+│       ├── glm/                             # GLM 稀疏 Flash MLA 前向
+│       ├── experimental/                    # 实验性 Pro 二进制算子（conv / flex_attention / quant_bmm / quant_gemm）
 │       └── build_ops.yaml                   # .run / whl 的 --ops ALL 构建清单
 ├── python/                                  # Python 包入口、JIT loader、Torch / ACLNN 绑定
 ├── scripts/                                 # .run 打包、安装与卸载脚本
@@ -228,7 +219,6 @@ pypto-gym/
 | 所属模型 | 算子 | 说明 |
 |---------|------|------|
 | `arctic/` | sum_lstm | LSTM 推测器（Arctic-Inference），融合输入、RMSNorm、GELU、门控与细胞状态更新 |
-| `deepseek_v2_lite_chat/` | mla_prolog | MLA Prolog 预计算 |
 | `deepseek_v32_exp/` | mla_prolog_quant, lightning_indexer_prolog_quant, sparse_flash_attention_quant, sparse_attention_antiquant, mla_indexer_prolog_quant, lightning_indexer_quant | MLA Prolog、Lightning Indexer、稀疏注意力等量化/非量化算子 |
 | `deepseek_v4/` | mla_prolog_v4, mla_prolog_quant_v4, lightning_indexer_prolog_quant_v4, compressor, compress_flash_attention, sparse_compress_flash_attention, win_attention, hc_pre, quant_lightning_indexer_flash_attention | MLA Prolog、压缩器、压缩/稀疏 Flash Attention、窗口注意力、量化 Lightning Indexer + Flash Attention 融合等算子 |
 | `deepseek_v4_1/` | csa2_compressor | DeepSeek V4.1 CSA2 token 压缩器（前向 + 反向，支持 BSH/TH、ratio 1/2） |
@@ -242,13 +232,10 @@ pypto-gym/
 | `minimax/` | minimax_moe_grouped_gemm, minimax_m3_msa_indexer, minimax_m3_msa_sparse_decode, msa_main_branch | MiniMax M2.7 / M3 MoE Grouped GEMM，M3 MSA Indexer / 稀疏 Decode / Main Branch |
 | `mtgr_segment_attention/` | mtgr_ragged_segment_attention | 可变长 Flash Attention 前向（4 段策略 mask 组合） |
 | `openpangu_v5_7b/` | pangu_fused_layer_v2_bsh | 整解码层融合（RMSNorm+QKV(+bias)+RoPE+KV-cache+GQA Attention+O proj(+bias)+RMSNorm+SwiGLU FFN）；单层 BSH 动态 kernel，仅 decode |
-| `phi_3_mini_4k_instruct/` | rms_norm | RMSNorm（D=3072），支持 ACLGraph |
 | `qat/` | symmetric_per_tensor, symmetric_per_channel, asymmetric_per_group | 量化感知训练三模式（前向 + 反向） |
 | `qwen3_1_7b/` | rms_norm_rope | RMSNorm + RoPE 融合 |
 | `qwen3_5/` | gdr_fwd, gdr_bwd | Chunk Gated Delta Rule 前向/反向 |
 | `qwen3_next/` | gated_delta_rule | Chunk Gated Delta Rule，线性复杂度 O(n)，支持 1K-1M+ 序列长度（覆盖 Qwen3.5-9B / Qwen3.6-27B 场景） |
-| `qwen3_vl_8b_instruct_unredacted_max/` | rms_norm | RMSNorm（hidden_size=2048） |
-| `spatial_ssrl_3b/` | rms_norm, rope | RMSNorm + RoPE（Vision 2D / 多模态 3D） |
 | `experimental/matmul/` | gmm_mxfp8 | MXFP8 GMM 算子 |
 | `experimental/ops_transformer/` | attention_worker_combine, engram, flash_attention_fp8, flash_attention_mha, flash_attention_mha_grad, flash_attention_score, flash_attention_score_grad, fused_swiglu, fused_swiglu_grad, kimi_attention_residuals, mla_prolog, mla_prolog_mxfp_quant_v3, mla_prolog_quant_hifp8_v3, page_attention_quant, sparse_attention_antiquant_fp8, sparse_attention_antiquant_kv_split, sparse_attention_grad_tnd, sparse_attention_tnd | Flash Attention（MHA/Score/FP8，含量化/反向）、MLA Prolog（含量化）、SwiGLU、Page Attention、稀疏注意力、Engram、Kimi Attention Residuals 等算子 |
 
@@ -259,12 +246,13 @@ pypto-gym/
 | `pro/deepseek_v4_1/` | atten_epilogue, attn_prologue, compressor_v2, engram_gate, engram_gate_bwd, engram_hash, indexer_prologue_k, indexer_prologue_qw, kv_compress_epilog_v2, mega_mhc, mhc_post_fwd, mhc_pre_fuse, mixed_quant_sparse_flash_mla, mixed_quant_sparse_flash_mla_metadata, quant_lightning_indexer, quant_sparse_lightning_indexer | DeepSeek V4.1 IFA Pro 算子（JIT 直调 + ACLNN 双路由交付形态） |
 | `pro/kimi_k3/` | block_attn_res_update_rms_norm, commit_recurrent_kda_replayssm, flash_kda_cp_preprocess, fused_recurrent_kda_replayssm, fused_recurrent_kda_snapshot, kda_cp_main, mega_recurrent_kda, mega_recurrent_kda_replayssm, quant_mla_prolog | Kimi K3 KDA / MLA 系列：CP 预处理、状态递推、replay/snapshot、整层融合等 |
 | `pro/ling_3_1_flash/` | flash_kda, fused_recurrent_kda | Ling 3.1 Flash KDA 预编译单 kernel（ACLNN 交付） |
+| `pro/glm/` | sparse_flash_mla | 稀疏 Flash MLA 前向（按稀疏索引聚合共享 KV，输出 BF16 out 与 FP32 LSE） |
 | `pro/experimental/` | conv2d, flex_attention | NCHW Conv2D 高性能实现、mask 契约驱动的 FlexAttention |
 | `pypto_pro/llada2/` | liger_cross_entropy_loss | Liger Cross Entropy Loss（Pro 实现） |
 | `pypto_pro/ling_3_1_flash/` | flash_kda, fused_recurrent_kda, mla_prolog_v3 | Ling 3.1 Flash KDA（flash / recurrent）与 MLA Prolog V3 |
 | `pypto_pro/experimental/ops_transformer/` | engram_forward, engram_backward, gate_kkt_kda, inversion_kda_cube, wy_kda_block, chunk_h_kda, chunk_o_kda, sparse_flash_mla_softmax_l1_norm | 实验性 Pro 算子（Engram、KDA、Sparse Flash MLA 等） |
-| `pypto_pro/experimental/quant_bmm_mxfp8/` | quant_batch_matmul_mxfp8 | MXFP8 批量矩阵乘（融合可选 FP32 bias） |
-| `pypto_pro/experimental/quant_gemm_mxfp8/` | quant_matmul_mxfp8 | MXFP8 二维矩阵乘（split-K / A 常驻 / 滑动窗口） |
+| `pro/experimental/quant_bmm_mxfp8/` | quant_batch_matmul_mxfp8 | MXFP8 批量矩阵乘（融合可选 FP32 bias） |
+| `pro/experimental/quant_gemm_mxfp8/` | quant_matmul_mxfp8 | MXFP8 二维矩阵乘（split-K / A 常驻 / 滑动窗口） |
 
 ## 添加新算子
 

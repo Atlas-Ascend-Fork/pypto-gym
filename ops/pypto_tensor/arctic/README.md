@@ -117,4 +117,4 @@ def sum_lstm_kernel(
 
 ## 调用示例
 - 算子入口与对外签名见 [sum_lstm.py](sum_lstm.py)
-- 测试与 golden 实现见 [tests/ops/arctic/test_sum_lstm.py](../../../../../tests/ops/arctic/test_sum_lstm.py)
+- 测试与 golden 实现见 [tests/ops/arctic/test_sum_lstm.py](../../../tests/ops/arctic/test_sum_lstm.py)

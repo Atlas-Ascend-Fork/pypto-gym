@@ -104,7 +104,7 @@ aclnn 路径与 jit 路径的差异：
 8 个 P0 的最差比值：jit device 1.011×、aclnn device 1.028×、host 1.039×，均在 5% 内。
 jit 的 host 优化来自按 `(shape, device)` 缓存 `kernel[None, grid, key]` launcher；aclnn 的
 历史修复来自 MIX 下乘 `get_subblock_num()`。当前 AIV-only 版本还要求 host 按 AIV 数设置
-`blockDim`，详见 `docs/jit-to-aclnn-migration.md` §3.6/§9/§10.3。
+`blockDim`。
 
 ## 目录结构
 

@@ -6,7 +6,7 @@
 #
 # 用法: bash restore_model_patch.sh <model_weight_dir> <model_name>
 #
-# 示例: bash restore_model_patch.sh /data/models/Phi-3-mini-4k-instruct phi_3_mini_4k_instruct
+# 示例: bash restore_model_patch.sh /data/models/GutenOCR-3B gutenocr_3b
 #
 # 前置: 已通过 download_hf_model.py 下载 HF 模型到 <model_weight_dir>
 #

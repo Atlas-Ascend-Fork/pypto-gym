@@ -1,7 +1,7 @@
 # engram_hash 结果说明（RESULT）
 
 > 实现：`op_kernel/engram_hash.py`
-> 用例：`tests/test_engram_hash.py`
+> 用例：`tests/test_engram_hash_routes.py`
 > 精度基准（golden）：`tests/assets/engram_hash_golden.py`
 
 ## 1. 交付状态
@@ -10,7 +10,7 @@
 
 ## 2. 用例与覆盖
 
-`tests/test_engram_hash.py` 采用 pytest，标记 `@pytest.mark.soc("950")`；无 NPU 环境下
+`tests/test_engram_hash_routes.py` 采用 pytest，标记 `@pytest.mark.soc("950")`；无 NPU 环境下
 NPU 用例自动跳过（`make_offsets` 的 CPU 用例始终运行）。用例矩阵与规格如下：
 
 | 用例 | 规格 | 覆盖点 |
@@ -118,11 +118,11 @@ T=512 用例的数据量不足 0.11 MB，固定开销占比高，因此有效带
 ## 8. 数据来源
 
 - 实现与设计：`op_kernel/engram_hash.py`、`DESIGN.md`。
-- 精度：`tests/assets/engram_hash_golden.py`、`tests/test_engram_hash.py`（30 passed，
+- 精度：`tests/assets/engram_hash_golden.py`、`tests/test_engram_hash_routes.py`（30 passed，
   1 skipped：未设置 `ENGRAM_HASH_BENCH` 时跳过采集用例）。
 - kernel 时间（刷 L2 口径）：历史采集在每次测量前用 256 MB 缓冲刷新 L2（cannbench
   式归约清空），正式采集前预热 3 次，再用 msprof 采样
-  `ENGRAM_HASH_BENCH=1 python3 -m pytest tests/test_engram_hash.py -q -k benchmark -s`
+  `ENGRAM_HASH_BENCH=1 python3 -m pytest tests/test_engram_hash_routes.py -q -k benchmark -s`
   的 kernel 时间（结果输出到独立采集目录）；解析 `op_summary` 时过滤 flush kernel，
   按 `Task Start Time` 排序后每 15 行一组，
   对应用例顺序为 T=512/G=3、T=512/G=4、T=8001/G=3、T=8001/G=4（其后为 mask 开启的

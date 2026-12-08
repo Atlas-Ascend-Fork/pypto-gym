@@ -164,7 +164,7 @@ mask 与最小 `dim=512` 边界。
 ## 已知问题（与原 jit 同源）
 
 `t8001_h2048` 的 `grad_weight` 在 FP32 归约上与 golden 的 mean-abs 阈值相差约 0.8%
-（1.538e-05 vs 1.526e-05）；原 `ops/pypto_pro/deepseek_v4_1/engram_gate_bwd` 的 jit 用例
+（1.538e-05 vs 1.526e-05）；原 `ops/pro/deepseek_v4_1/engram_gate_bwd` 的 jit 用例
 同值同失败。根因是分核顺序累加的舍入顺序：
 
 - 按 kernel 的划分（14 个 group × 组内 571 个 token 顺序累加，再求 14 个 partial 的和）

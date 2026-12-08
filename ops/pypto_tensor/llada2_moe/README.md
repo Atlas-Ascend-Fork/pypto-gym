@@ -24,7 +24,7 @@ python3 -m pytest tests/ops/llada2_moe/
 ```
 
 Test cases are built from the model's real shapes/dtypes (balanced / uneven /
-zero-token / mixed-width); see `tests/ops/llada2_moe/test_cases.json`.
+zero-token / mixed-width); see `tests/ops/llada2_moe/test_llada2_moe_grouped_gemm.py`.
 
 ## Integration
 

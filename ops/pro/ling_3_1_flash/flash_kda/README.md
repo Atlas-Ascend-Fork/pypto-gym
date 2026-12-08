@@ -171,6 +171,4 @@ export TILE_FWK_DEVICE_ID=0     # 卡号，默认 0
 ```bash
 pytest ops/pro/ling_3_1_flash/flash_kda/tests/test_flash_kda.py -q
 # 泛化 / 精度（CPU FP32 参考值）/ 确定性 / 拒绝，含 T=128K 大规格
-pytest ops/pro/ling_3_1_flash/flash_kda/tests/test_flash_kda_perf.py -q -s
-# 已安装二进制的端到端和 host 下发时延（8 规格）
 ```

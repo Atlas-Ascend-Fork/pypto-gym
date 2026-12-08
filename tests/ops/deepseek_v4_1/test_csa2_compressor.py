@@ -25,8 +25,8 @@ _p = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _p)
 while _p != os.path.dirname(_p):
     if os.path.isdir(os.path.join(_p, "src")):
-        sys.path.insert(0, os.path.join(_p, "src"))
-        sys.path.insert(0, os.path.join(_p, "src", "pypto_gym", "ops", "pypto_tensor"))
+        sys.path.insert(0, _p)
+        sys.path.insert(0, os.path.join(_p, "ops", "pypto_tensor"))
         break
     _p = os.path.dirname(_p)
 
@@ -167,8 +167,7 @@ def _assert_tensor(name, got, ref, rtol, atol, max_error_ratio=None):
     if max_error_ratio is None:
         assert_allclose(got_np, ref_np, rtol=rtol, atol=atol)
         return
-    # "紧 rtol + 超阈元素比例阈值" (与 test_CSA2_compressor_fwd_gen.py /
-    # test_CSA2_compressor_entry_gen.py 同一口径, 参考 common_utils/compare.py):
+    # "紧 rtol + 超阈元素比例阈值"（参考 common_utils/compare.py）:
     # kernel 与 golden 的 fp32 前像存在累加顺序级差异, 偶发翻转 bf16(latent) 的舍入
     # 边界 → 个别元素 1-2 ulp 差; 该翻转是逐元素概率事件, 与规模/形状无关.
     with np.errstate(invalid="ignore"):

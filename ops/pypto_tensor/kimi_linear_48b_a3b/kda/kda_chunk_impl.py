@@ -379,8 +379,7 @@ def kda_chunk_wrapper(q, k, v, g, beta, initial_state=None,
 # the tracer can infer output shapes/dtypes WITHOUT launching the NPU kernel.
 # Registering the op as `pypto::kda_chunk_kimi` (Meta + NPU keys) provides that;
 # the model reaches it via `kda_chunk_pypto` only when aclgraph is enabled, so
-# the default eager dispatch path (kda_chunk_wrapper) is unchanged. Mirrors the
-# sibling phi_3_mini_4k_instruct/rms_norm registration. output_final_state is
+# the default eager dispatch path (kda_chunk_wrapper) is unchanged. 
 # fixed True here (the cache always needs the state); cu_seqlens must be None.
 pyptolib = torch.library.Library("pypto", "FRAGMENT")  # type: ignore[arg-type]
 

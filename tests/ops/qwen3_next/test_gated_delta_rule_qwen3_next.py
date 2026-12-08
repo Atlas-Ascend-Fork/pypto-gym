@@ -23,7 +23,7 @@ Main Functions:
     - pypto_chunk_gated_delta_rule_dyn: Dynamic wrapper for PyPTO implementation
 
 Example:
-    pytest tests/ops/qwen3_next/test_gated_delta_rule.py
+    pytest tests/ops/qwen3_next/test_gated_delta_rule_qwen3_next.py
 """
 
 import os

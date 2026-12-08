@@ -8,7 +8,7 @@
 
 ```bash
 export TILE_FWK_DEVICE_ID=0
-python3 tests/ops/gutenocr_3b/test_swiglu_mlp.py
+python3 tests/ops/gutenocr_3b/swiglu_mlp/test_swiglu_mlp.py
 ```
 
 ## 测试用例来源

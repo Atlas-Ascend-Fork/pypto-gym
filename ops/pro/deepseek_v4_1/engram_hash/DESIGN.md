@@ -1,7 +1,7 @@
 # engram_hash 设计说明（DESIGN）
 
 > 实现：`op_kernel/engram_hash.py`
-> 用例：`tests/test_engram_hash.py`
+> 用例：`tests/test_engram_hash_routes.py`
 > golden：`tests/assets/engram_hash_golden.py`
 
 ## 1. 计算定义

@@ -370,7 +370,7 @@ def fused_recurrent_kda(
 
     Handles FakeTensor during graph capture by returning zero tensors of
     the correct shape. Falls through to the eager wrapper for real execution.
-    See docs/zh/tutorials/network_integration/pytorch_integration.md
+    See https://gitcode.com/cann/pypto/blob/master/docs/zh/guide/programming_guide/tensor/pytorch_integration.md
     """
     if isinstance(q, FakeTensor) or isinstance(initial_state, FakeTensor):
         B, T, H, D = q.shape
