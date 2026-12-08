@@ -11,7 +11,7 @@
 """
 CSA2 Compressor Backward (DeepSeek V4.1-Flash).
 
-对应前向: csa2_compressor_fwd_impl.py; 对应测试: tests/ops/deepseek_v4_1/test_csa2_compressor.py
+对应前向: csa2_compressor_fwd_impl.py; 对应 golden: tests/ops/deepseek_v4_1/test_csa2_compressor_bwd.py
 
 分支 (与前向一一对应; kv_state/score_state 为不可微 cache, 只回传当前调用产生的梯度):
     ratio == 1:  out = norm(wkv(x))                → (dx, dwkv, None, dweight)

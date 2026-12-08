@@ -301,7 +301,14 @@ python3 -m pytest tests/ops/minimax_m3/test_minimax_m3_msa_pypto.py -v
 
 ```bash
 export TILE_FWK_DEVICE_ID=0
-python3 -m pytest tests/ops/minimax_m3/test_msa_sparse_attention_prefill.py -v
+python3 tests/ops/minimax_m3/test_msa.py
+
+# 带泳道图采集
+COLLECT_SWIMLANE=1 python3 tests/ops/minimax_m3/test_msa.py
+
+# msprof 性能采集
+python3 tests/ops/minimax_m3/profile_msa.py
+python3 tests/ops/minimax_m3/profile_golden_msa.py
 ```
 
 ### 精度校验
@@ -323,7 +330,7 @@ python3 -m pytest tests/ops/minimax_m27/
 python3 -m pytest tests/ops/minimax_m3/
 
 # MSA Main Branch
-python3 -m pytest tests/ops/minimax_m3/test_msa_sparse_attention_prefill.py -v
+python3 tests/ops/minimax_m3/test_msa.py
 ```
 
 ## 依赖

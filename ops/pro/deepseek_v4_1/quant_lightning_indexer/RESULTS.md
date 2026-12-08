@@ -1,6 +1,6 @@
 # quant_lightning_indexer 结果说明（RESULTS）
 
-> 实现：`op_kernel/quant_lightning_indexer.py`；用例：`tests/test_quant_lightning_indexer_routes.py`；
+> 实现：`op_kernel/quant_lightning_indexer.py`；用例：`tests/test_quant_lightning_indexer.py`；
 > 精度基准（golden）：`tests/assets/quant_lightning_indexer_golden_cpu.py`；
 > 精度对比脚本：`tests/assets/quant_lightning_indexer_precision.py`。
 >
@@ -13,7 +13,7 @@
 
 ## 用例
 
-`tests/test_quant_lightning_indexer_routes.py` 共 **12 例**，一个用例对应一个 `test_xxx` 函数。用例定义
+`tests/test_quant_lightning_indexer.py` 共 **12 例**，一个用例对应一个 `test_xxx` 函数。用例定义
 （形状、可见性参数、候选容量）只在 CPU 参考实现里写一份，CPU 自检与上板测试共用，避免两边漂移。
 
 | 用例 | K 布局 | page | mask | cmp_ratio | 候选块 | Q 形状 | K 存储形状 | 有效对 | 说明 |
@@ -45,7 +45,7 @@
 - 每个用例都跑 `return_value = True`（额外返回分数）与 `False` 两种返回模式，因此性能采集
   共 12 × 2 = 24 次。
 
-**测试组成。** `tests/` 分三部分：`test_quant_lightning_indexer_routes.py` 是上板用例，一个 `test_xxx`
+**测试组成。** `tests/` 分三部分：`test_quant_lightning_indexer.py` 是上板用例，一个 `test_xxx`
 对应一个用例；`assets/quant_lightning_indexer_golden_cpu.py` 是 CPU 参考实现，可独立运行自检；
 `assets/quant_lightning_indexer_precision.py` 是精度判定引擎。上板用例由 pytest 收集执行，
 失败即以断言抛出。

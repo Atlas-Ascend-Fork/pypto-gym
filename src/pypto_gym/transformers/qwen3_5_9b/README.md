@@ -59,16 +59,17 @@ Key constraints:
 
 ## Usage
 
-Runtime entry scripts (`ask_Qwen3.5-9B.py`, `bench_qwen3_5_9b.py`) are not included in this
-repository; they run from the model deployment directory and must perform the
+The supported entry point is the ask script, which performs the
 inject-before-transformers-import + enable-after-NPU-load sequence correctly:
 
 ```bash
 MODEL_PATH=/path/to/Qwen3.5-9B \
-  python3 <deploy_dir>/scripts/ask_Qwen3.5-9B.py --use_pypto --device 0
+  python3 modeling/transformers/qwen3_5_9b/ask_Qwen3.5-9B.py --use_pypto --device 0
+# baseline vs PyPTO timing:
+python3 modeling/transformers/qwen3_5_9b/bench_qwen3_5_9b.py --model-path /path/to/Qwen3.5-9B [--use_pypto]
 ```
 
-Injection contract (must run before importing `transformers`):
+Injection contract (what the ask script does):
 
 ```python
 import sys
@@ -110,5 +111,5 @@ Layer type alternation pattern (default): 3 linear_attention layers → 1 full_a
 
 ## Related Directories
 
-- **Ops**: `ops/pypto_tensor/qwen3_5/` — PyPTO Gated Delta Rule kernel（`gdr_fwd/` 前向、`gdr_bwd/` 反向）
-- **Tests**: `tests/ops/qwen3_5/` — 单算子精度用例（`gdr_fwd/`、`gdr_bwd/`，chunk vs torch golden）
+- **Ops**: `ops/pypto_tensor/qwen3_5_9b/` — PyPTO Gated Delta Rule kernel (`gated_delta_rule/`)
+- **Tests**: `tests/ops/qwen3_5_9b/` — single-op precision test (`[PRECISION_PASS]`, chunk vs torch golden) + aclgraph capture test + `test_cases.json`

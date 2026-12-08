@@ -14,7 +14,7 @@
 
 ```bash
 export TILE_FWK_DEVICE_ID=0
-python3 tests/ops/gutenocr_3b/rms_norm/test_rms_norm_gutenocr_3b.py
+python3 tests/ops/gutenocr_3b/test_rms_norm.py
 ```
 
 ## 测试用例来源

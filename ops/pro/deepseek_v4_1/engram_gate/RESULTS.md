@@ -34,7 +34,7 @@
 **运行方式**
 
 ```bash
-pytest ops/pro/deepseek_v4_1/engram_gate/tests -q
+pytest ops/pypto_pro/deepseek_v4_1/engram_gate/tests -q
 ```
 
 精度判定与参考值都在 `tests/assets/` 下，随算子一起维护。

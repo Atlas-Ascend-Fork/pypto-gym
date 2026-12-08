@@ -9,7 +9,7 @@
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
 
-"""为 tests/ops/qwen3_next 下的测试提供 npu_device fixture。
+"""为 tests/ops/qwen3_5_9b 下的测试提供 npu_device fixture。
 
 在模块顶层 import torch_npu，使得 collection 阶段（先于 fixture）
 import kernel 文件触发 `@pypto.frontend.jit` 装饰器调用 `torch.npu.is_available()`

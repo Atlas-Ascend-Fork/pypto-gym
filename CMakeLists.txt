@@ -55,7 +55,7 @@ include(cmake/aicpu.cmake)
 
 # 测试侧 CMake 目标入口(仅 ENABLE_TESTS 时引入):
 #       1. 需先于算子目录创建, 供算子 tests target link 其中定义的目标.
-#       2. 逐级 add_subdirectory(tests/ops/pro/aclnn_bridge_common), 后续测试侧目标在对应层级扩展.
+#       2. 逐级 add_subdirectory(tests/ops/pro/aclnn), 后续测试侧目标在对应层级扩展.
 #       3. torch 依赖已在 cmake/config.cmake(根作用域)查找, imported target 对算子 tests 子目录可见.
 if (ENABLE_TESTS)
     add_subdirectory(tests)

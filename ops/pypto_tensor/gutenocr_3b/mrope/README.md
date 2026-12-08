@@ -8,7 +8,7 @@
 
 ```bash
 export TILE_FWK_DEVICE_ID=0
-python3 tests/ops/gutenocr_3b/mrope/test_mrope.py
+python3 tests/ops/gutenocr_3b/test_mrope.py
 ```
 
 ## 测试用例来源

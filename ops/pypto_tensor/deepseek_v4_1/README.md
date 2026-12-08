@@ -407,18 +407,37 @@ out = model(x, wkv, wgate, weight, kv_state, score_state, start_pos)
 | `kv_state` / `score_state` / `dweight` | fp32 | 2.5e-5 | 0.005 | 累积类 按 `n_tok = bsz*seq` 档放宽 atol |
 | ratio2 `dwkv` / `dwgate` | bf16 | 1e-3（`n_tok≥65536` → 4e-3） | 0.0078125（bf16 1 ulp） | **逐元素全量**（无越限比例豁免）；fp32 累加后单次舍入 |
 
-测试（`tests/ops/deepseek_v4_1/test_csa2_compressor.py` 入口用例，覆盖前向 + 反向）：
+测试（`tests/ops/deepseek_v4_1/` 9 个文件、217 个用例，已全量通过）：
 
 ```bash
 # 在 pypto-gym 仓库根目录执行
+# 全量（实测约 12 分钟，含 128K 长序列泛化与性能基准例）
 TILE_FWK_DEVICE_ID=0 python3 -m pytest tests/ops/deepseek_v4_1/ -v -s
 
-# 单文件
-TILE_FWK_DEVICE_ID=0 python3 -m pytest tests/ops/deepseek_v4_1/test_csa2_compressor.py -v
+# 单文件 / 单用例
+TILE_FWK_DEVICE_ID=0 python3 -m pytest tests/ops/deepseek_v4_1/test_csa2_compressor_fwd.py -v
+TILE_FWK_DEVICE_ID=0 python3 -m pytest "tests/ops/deepseek_v4_1/test_CSA2_compressor_entry.py::test_csa2_entry_ratio1" -v
 ```
 
 | 测试文件 | 覆盖 |
 |---|---|
-| `test_csa2_compressor.py` | 前向 + 反向入口（Module / functional / autograd.Function / 预分配 state，含 golden 比对） |
+| `test_csa2_compressor_fwd.py` | 前向：整段输入 / 余数 / d128 / ratio1 / 单 token / 单 token 组满压缩（含 TH golden） |
+| `test_CSA2_compressor_fwd_gen.py` | 前向泛化：B 1~256、S 1~131072、对齐/不对齐 |
+| `test_csa2_compressor_bwd.py` | 反向：ratio1/2、单 token、预分配 state + 17 组泛化（seq 128~128K）+ 3 性能基准例（含 bsz=1 seq=8K 调优目标例，含 TH golden） |
+| `test_CSA2_compressor_bwd_gen.py` | 反向泛化：B/S/d 矩阵 + 单 token 双槽预填 |
+| `test_CSA2_compressor_entry.py` | 公共入口 fwd+bwd 连跑（Module / functional / autograd.Function / 预分配 state） |
+| `test_CSA2_compressor_entry_gen.py` | 入口泛化：大 B×大 S（128K token）、奇偶对齐档、随机泛化 |
+| `test_CSA2_compressor_th_fwd.py` | **TH 前向**（18 例）：cu_seqlens 分段、compact+pad 输出、ratio1/2、TH decode；泛化含 8 对齐边缘簇、B=32 varlen（T=4K/8K/16K/64K/128K，lens 为随机递增序列一次性生成后**固化字面量**，每次运行一致；同一 cu_seqlens 内对齐/不对齐混合），每条用例标注测试点 |
+| `test_CSA2_compressor_th_bwd.py` | **TH 反向**（17 例）：逐段组块反向、段尾余数零梯度、TH decode 盲反传（与 golden 同口径）；同结构泛化（bwd 独立固化数据，含 T=64K/128K） |
+| `test_CSA2_compressor_th_entry.py` | **TH 入口正反连跑**（17 例）：Module/functional、max_batch_size 预分配（按段数切片）、同结构泛化（entry 独立固化数据，T=4K/8K/16K/128K + ratio1 大 varlen） |
 
-历史测试产物（精度/性能报告、调优记录与 msprof 原始数据）未随本仓库归档。
+测试产物（2026-10-09 全量复测（TH 扩展前的 165 例），Ascend910_9392 / CANN 9.1.0；均位于 `tests/ops/deepseek_v4_1/perf/`）：
+
+| 产物 | 路径 |
+|---|---|
+| 精度测试报告（165/165 通过，含 workspace/IO 采集） | `tests/ops/deepseek_v4_1/perf/CSA2_compressor_precision_report.md` |
+| 性能测试报告（msprof 采集，golden 小算子 vs pypto kernel） | `tests/ops/deepseek_v4_1/perf/CSA2_compressor_perf_report.md` |
+| 交付报告 | `tests/ops/deepseek_v4_1/perf/CSA2_compressor_交付报告.md` |
+| 性能比对 / msprof 采集 / 解析 / 报告生成脚本 | `perf/perf_cmp_compressor.py` / `perf/run_msprof_perf.sh` / `perf/parse_msprof_perf.py` / `perf/gen_perf_report.py`、`perf/gen_precision_report.py` |
+| 调优记录与根因分析 | `perf/logs/tune_record.md`、`perf/logs/msprof_analyze/ANALYSIS_2100_vs_4800.md` |
+| 全量测试日志 / msprof 原始数据 | `logs/` |

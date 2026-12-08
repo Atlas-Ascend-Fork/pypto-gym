@@ -69,16 +69,17 @@ The kernel is compiled for `Nv=48`, `D=128` (enforced by the wrapper envelope).
 
 ## Usage
 
-Runtime entry scripts (`ask_Qwen3.6-27B.py`, `bench_qwen3_6_27b.py`) are not included in this
-repository; they run from the model deployment directory and must perform the
+The supported entry point is the ask script, which performs the
 inject-before-transformers-import + enable-after-NPU-load sequence correctly:
 
 ```bash
 MODEL_PATH=/path/to/Qwen3.6-27B \
-  python3 <deploy_dir>/scripts/ask_Qwen3.6-27B.py --use_pypto --device 0
+  python3 modeling/transformers/qwen3_6_27b/ask_Qwen3.6-27B.py --use_pypto --device 0
+# baseline vs PyPTO timing:
+python3 modeling/transformers/qwen3_6_27b/bench_qwen3_6_27b.py --model-path /path/to/Qwen3.6-27B [--use_pypto]
 ```
 
-Injection contract (must run before importing `transformers`):
+Injection contract (what the ask script does):
 
 ```python
 import sys
@@ -89,7 +90,7 @@ pk.USE_PTO_GATED_DELTA_RULE = True          # enable AFTER the model is on the N
 ```
 
 The kernel module exposes `USE_PTO_GATED_DELTA_RULE` and `gated_delta_rule_wrapper`
-(see `{weights_dir}/qwen3_6_27b_pto_kernels/__init__.py`). Set the flag to `False`
+(see `ops/pypto_tensor/qwen3_6_27b/__init__.py`). Set the flag to `False`
 to disable at runtime.
 
 > **Note on loading:** the real `Qwen3.6-27B/config.json` has **no `auto_map`**, so the model
@@ -110,5 +111,5 @@ to disable at runtime.
 
 ## Related Directories
 
-- **Ops**: 模型侧部署 `{weights_dir}/qwen3_6_27b_pto_kernels/`（本仓库无 27B 专属归档）；GDR 参考实现见 `ops/pypto_tensor/qwen3_5/`（`gdr_fwd/`、`gdr_bwd/`）
-- **Tests**: 模型侧用例；参考精度用例见 `tests/ops/qwen3_5/`（`gdr_fwd/`、`gdr_bwd/`）
+- **Ops**: `ops/pypto_tensor/qwen3_6_27b/` — PyPTO Gated Delta Rule kernel (`gated_delta_rule/`)
+- **Tests**: `tests/ops/qwen3_6_27b/` — single-op precision test (`[PRECISION_PASS]`, chunk vs torch golden) + `test_cases.json`

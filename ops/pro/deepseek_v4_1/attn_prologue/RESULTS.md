@@ -23,7 +23,7 @@ A1 分组条件为 `ceil(T/128)*7>=num_cores`，QB 按 tile 分配条件为 `cei
 - cache 页大小为 128，slot 数为 `(ceil(T/128)+1)*128`；随机置换选择 T 个不同 slot，cache 初值填随机字节，至少一整页保持未命中，用于检查分页写入与越界污染。
 - 同 T 的不同 batch/seq 组合采用相同的 kernel 分支和工作量划分，但 seed、位置表和 cache 索引可不同，因此不能把它们当作同一份数值输入。
 
-直接运行 `tests/test_attn_prologue_routes.py` 默认执行完整 32 场景；pytest 只收集 4 个 NPU 冒烟项（T=1/72/1024/2048）与 2 个 CPU 判据项。两个 CPU 入口内部各循环 6 个检查场景，共 12 个内部场景，并非 12 个独立 pytest 项。`--list` 在加载设备依赖之前列出所选场景 JSON；`--unique-t` 可保留每个 T 的首个场景。
+直接运行 `tests/test_attn_prologue.py` 默认执行完整 32 场景；pytest 只收集 4 个 NPU 冒烟项（T=1/72/1024/2048）与 2 个 CPU 判据项。两个 CPU 入口内部各循环 6 个检查场景，共 12 个内部场景，并非 12 个独立 pytest 项。`--list` 在加载设备依赖之前列出所选场景 JSON；`--unique-t` 可保留每个 T 的首个场景。
 
 CPU golden 自检另在小几何 T=4 和生产几何 T=1 上检查输出形状、dtype 和有限性。小几何只供参考与比较器自检，设备 kernel 的特征维度仍固定。
 

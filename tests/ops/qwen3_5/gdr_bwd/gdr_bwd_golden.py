@@ -1030,7 +1030,7 @@ def make_varlen_inputs(seq_lens, n_heads=2, d_head=64, d_value=64, hv=None, dtyp
 
 
 def _make_inputs(device):
-    """profiling 工厂（``cannbot-skills/ops/pypto-pro-golden-generate/scripts/profile_golden.py --factory _make_inputs``）。
+    """profiling 工厂（``scripts/profile_golden.py --factory _make_inputs``）。
 
     返回 ``[(case_name, args_list, kwargs_dict), ...]``，覆盖 SPEC.md 的两组 P0 配置。
     位置参数顺序 = golden 签名前 10 个：

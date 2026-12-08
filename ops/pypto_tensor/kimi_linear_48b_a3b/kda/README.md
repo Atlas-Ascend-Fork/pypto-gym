@@ -111,6 +111,7 @@ upstream torch path; PyPTO covers the prefill/chunk path only.
 
 The chunk kernel is registered with `torch.library` as `pypto::kda_chunk_kimi` (Meta + NPU
 keys; see the registration block at the bottom of `kda_chunk_impl.py`, mirroring
+`phi_3_mini_4k_instruct/rms_norm`). The Meta ("fake") impl gives a graph tracer the output
 shape/dtype rule without launching the kernel. `kda_chunk_pypto` is the capturable entry point
 (`torch.ops.pypto.kda_chunk_kimi`); the default eager dispatch still uses `kda_chunk_wrapper`,
 so this adds capture-readiness without touching the verified eager path.

@@ -30,7 +30,7 @@ only the routed experts dequantized per forward, so the full 62-layer model fits
 
 This module also exposes the checkpoint loaders (`build_model`, `load_streaming_state_dict`,
 `attach_expert_fp8`, `materialize_meta_buffers`, `patch_moe`) used by the inference / benchmark
-entry scripts under `modeling/transformers/minimax/`. The kernel (Eager vs PyPTO) microbench is
+entry scripts under `modeling/transformers/minimax_m27/`. The kernel (Eager vs PyPTO) microbench is
 kept local-only (WARMUP=5 / ITERS=20); kernel correctness is covered in-repo by `tests/ops/minimax_m27/`.
 
 ## Switch variable

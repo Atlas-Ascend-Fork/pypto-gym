@@ -963,7 +963,7 @@ def test_repeated_runtime_lengths():
 #  22    typical              T     同上
 #
 # 复核命令（在仓库根目录执行；先加载 CANN 与 PyPTO 环境并选择目标 NPU）：
-#   T=ops/pro/deepseek_v4_1/quant_sparse_lightning_indexer/tests
+#   T=ops/pypto_pro/deepseek_v4_1/quant_sparse_lightning_indexer/tests
 #   python $T/test_quant_sparse_lightning_indexer.py --benchmark --repeats 20
 # 省略 --cases 即覆盖全部 22 个点；--values false/true 只跑一个返回模式；
 # --repeats 是每点采样次数（默认 20）；--eviction-mib 必须大于上报的 L2 容量，

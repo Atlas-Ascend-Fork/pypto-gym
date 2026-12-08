@@ -124,7 +124,7 @@ source <cann>/set_env.sh
 export TILE_FWK_DEVICE_ID=0
 export PYTHONPATH=<pypto>/build_out:$PYTHONPATH
 
-cd ops/pro/deepseek_v4_1/mhc_post_fwd
+cd ops/pypto_pro/deepseek_v4_1/mhc_post_fwd
 
 # 全量精度矩阵（8 个 P0）
 python tests/test_mhc_post_fwd.py

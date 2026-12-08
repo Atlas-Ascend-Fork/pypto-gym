@@ -116,5 +116,5 @@ python build_ci.py --pkg-type run --ops mixed_quant_sparse_flash_mla_metadata --
 pytest ops/pro/deepseek_v4_1/mixed_quant_sparse_flash_mla_metadata/tests -q --mode aclnn
 ```
 
-对拍基准是主算子 `../mixed_quant_sparse_flash_mla/tests/assets/mixed_quant_sparse_flash_mla_golden_cpu.py` 的 host planner；
+对拍基准是主算子 `tests/assets/mixed_quant_sparse_flash_mla_golden_cpu.py` 的 host planner；
 `uniform` 与 `FlashDecode` 两条路径都要覆盖。
