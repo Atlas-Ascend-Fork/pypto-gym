@@ -263,8 +263,8 @@ pypto-gym/
 | `pypto_pro/llada2/` | liger_cross_entropy_loss | Liger Cross Entropy Loss（Pro 实现） |
 | `pypto_pro/ling_3_1_flash/` | flash_kda, fused_recurrent_kda, mla_prolog_v3 | Ling 3.1 Flash KDA（flash / recurrent）与 MLA Prolog V3 |
 | `pypto_pro/experimental/ops_transformer/` | engram_forward, engram_backward, gate_kkt_kda, inversion_kda_cube, wy_kda_block, chunk_h_kda, chunk_o_kda, sparse_flash_mla_softmax_l1_norm | 实验性 Pro 算子（Engram、KDA、Sparse Flash MLA 等） |
-| `pro/experimental/quant_bmm_mxfp8/` | quant_batch_matmul_mxfp8 | MXFP8 批量矩阵乘（融合可选 FP32 bias） |
-| `pro/experimental/quant_gemm_mxfp8/` | quant_matmul_mxfp8 | MXFP8 二维矩阵乘（split-K / A 常驻 / 滑动窗口） |
+| `pypto_pro/experimental/quant_bmm_mxfp8/` | quant_batch_matmul_mxfp8 | MXFP8 批量矩阵乘（融合可选 FP32 bias） |
+| `pypto_pro/experimental/quant_gemm_mxfp8/` | quant_matmul_mxfp8 | MXFP8 二维矩阵乘（split-K / A 常驻 / 滑动窗口） |
 
 ## 添加新算子
 

@@ -14,10 +14,10 @@
 Run from the repository root. The target NPU is selected by the
 TILE_FWK_DEVICE_ID environment variable, falling back to logical device 0:
 
-    python ops/pro/experimental/quant_gemm_mxfp8/tests/test_quant_matmul_mxfp8.py
-    python ops/pro/experimental/quant_gemm_mxfp8/tests/test_quant_matmul_mxfp8.py \
+    python ops/pypto_pro/experimental/quant_gemm_mxfp8/tests/test_quant_matmul_mxfp8.py
+    python ops/pypto_pro/experimental/quant_gemm_mxfp8/tests/test_quant_matmul_mxfp8.py \
         --shape 96x1792x5120 --dtype e5m2
-    python ops/pro/experimental/quant_gemm_mxfp8/tests/test_quant_matmul_mxfp8.py --self-test
+    python ops/pypto_pro/experimental/quant_gemm_mxfp8/tests/test_quant_matmul_mxfp8.py --self-test
 
 Eighteen cases: twelve ND + six E4M3FN WeightNZ + ND scale, three shapes x vector/no bias.
 Rank-2 NN logical inputs; x1 and both scales remain ND,

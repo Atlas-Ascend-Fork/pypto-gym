@@ -14,8 +14,8 @@
 Run from the repository root. The target NPU is selected by the
 TILE_FWK_DEVICE_ID environment variable, falling back to logical device 0:
 
-    python ops/pro/experimental/quant_bmm_mxfp8/tests/test_quant_batch_matmul_mxfp8.py
-    python ops/pro/experimental/quant_bmm_mxfp8/tests/test_quant_batch_matmul_mxfp8.py --self-test
+    python ops/pypto_pro/experimental/quant_bmm_mxfp8/tests/test_quant_batch_matmul_mxfp8.py
+    python ops/pypto_pro/experimental/quant_bmm_mxfp8/tests/test_quant_batch_matmul_mxfp8.py --self-test
 
 Fixed shape: Batch=8, M=96, N=1024, K=4096 (the order is B,M,N,K).
 Default: E5M2/E5M2 and E4M3FN/E4M3FN -> BF16, NN storage,

@@ -153,7 +153,7 @@ split-K 路径下输出张量上挂有 `out._mxfp8_keepalive`，引用那块用�
 ```python
 import sys
 
-sys.path.insert(0, "ops/pro/experimental/quant_gemm_mxfp8/op_kernel")
+sys.path.insert(0, "ops/pypto_pro/experimental/quant_gemm_mxfp8/op_kernel")
 from quant_matmul_mxfp8 import quant_matmul_mxfp8
 
 y = quant_matmul_mxfp8(
@@ -171,26 +171,26 @@ y = quant_matmul_mxfp8(
 
 ```bash
 # 性能实测所用的十八个 shape（ND 十二例 + E4M3FN WeightNZ 六例）
-python ops/pro/experimental/quant_gemm_mxfp8/tests/test_quant_matmul_mxfp8.py
+python ops/pypto_pro/experimental/quant_gemm_mxfp8/tests/test_quant_matmul_mxfp8.py
 
 # 先验证单个完整用例，用于首次编译
-python ops/pro/experimental/quant_gemm_mxfp8/tests/test_quant_matmul_mxfp8.py \
+python ops/pypto_pro/experimental/quant_gemm_mxfp8/tests/test_quant_matmul_mxfp8.py \
   --shape 96x1792x5120 --dtype e5m2
 
 # 只跑 ND 十二例 / 只跑 WeightNZ 六例
-python ops/pro/experimental/quant_gemm_mxfp8/tests/test_quant_matmul_mxfp8.py --formats nd
-python ops/pro/experimental/quant_gemm_mxfp8/tests/test_quant_matmul_mxfp8.py --dtype e4m3fn --formats nz
+python ops/pypto_pro/experimental/quant_gemm_mxfp8/tests/test_quant_matmul_mxfp8.py --formats nd
+python ops/pypto_pro/experimental/quant_gemm_mxfp8/tests/test_quant_matmul_mxfp8.py --dtype e4m3fn --formats nz
 
 # 覆盖整个支持域：M/N 尾块、K 单步与跨 scale 窗口、多轮 grid-stride、
 # 两种 dtype、带/不带 bias、ND 与 WeightNZ，共 16 个设备用例 + 5 条 host 拒绝规则
-python ops/pro/experimental/quant_gemm_mxfp8/tests/test_quant_matmul_mxfp8_general.py
+python ops/pypto_pro/experimental/quant_gemm_mxfp8/tests/test_quant_matmul_mxfp8_general.py
 
 # 只跑指定索引的用例（例如 2 与 3：M/N 各单 fractal 且 K==BK 的单步用例）
-python ops/pro/experimental/quant_gemm_mxfp8/tests/test_quant_matmul_mxfp8_general.py --only 2 3
+python ops/pypto_pro/experimental/quant_gemm_mxfp8/tests/test_quant_matmul_mxfp8_general.py --only 2 3
 
 # 纯 CPU 自检：不导入 torch / torch_npu，不需要 NPU
-python ops/pro/experimental/quant_gemm_mxfp8/tests/test_quant_matmul_mxfp8.py --self-test
-python ops/pro/experimental/quant_gemm_mxfp8/tests/test_quant_matmul_mxfp8_general.py --self-test
+python ops/pypto_pro/experimental/quant_gemm_mxfp8/tests/test_quant_matmul_mxfp8.py --self-test
+python ops/pypto_pro/experimental/quant_gemm_mxfp8/tests/test_quant_matmul_mxfp8_general.py --self-test
 ```
 
 均在仓库根目录执行，需先加载 CANN 与 PyPTO 环境。**目标 NPU 由环境变量 `TILE_FWK_DEVICE_ID` 选择，未设置时使用逻辑设备 0**（与参照算子 `quant_sparse_lightning_indexer` 的约定一致，测试脚本不提供 `--device` 参数）；例如可先执行 `export TILE_FWK_DEVICE_ID=0`，或在单条命令前加 `TILE_FWK_DEVICE_ID=1` 前缀。`--rtol` / `--atol` 覆盖判定门限（默认 `8e-3` / `1e-3`，即 [RESULTS.md](RESULTS.md) 「精度标准」给出的值），两套脚本都支持；`--seed` 固定输入随机数种子以复现同一批 FP8/E8M0 字节，`--dump-dir` 保存失败用例的完整输入位串、bias、golden 与设备输出，这两个只在性能实测所用的那套脚本上提供。退出码：0 全部通过，1 精度失败，2 环境、编译或执行异常。执行异常时立即结束，不继续后续用例、不调用 `empty_cache`，以免设备故障后的连带异常掩盖首个异常。
