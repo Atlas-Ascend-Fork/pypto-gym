@@ -192,7 +192,7 @@ bash scripts/restore_model_patch.sh \
 
 脚本自动完成：备份 HF 原始代码 → 替换为华为修改版 → 写入 `pto_kernels/` → 确保 `auto_map` → 清除 HF 缓存。
 
-若无对应修改版（src/pypto_gym/ 下不存在），脚本跳过 code/patch，不报错。
+若仓内无对应修改版模型代码，脚本会直接拦截并提示“找不到模型代码”，不会跳过并返回成功。调用方不得把该失败状态当作模型已就绪。
 
 ---
 

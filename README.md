@@ -185,7 +185,7 @@ pypto-gym/
 │       ├── kimi_k3/                         # Kimi K3 KDA / MLA 系列
 │       ├── ling_3_1_flash/                  # Ling 3.1 Flash KDA 二进制算子
 │       ├── glm/                             # GLM 稀疏 Flash MLA 前向
-│       ├── experimental/                    # 实验性 Pro 二进制算子（conv / flex_attention / quant_bmm / quant_gemm）
+│       ├── experimental/                    # 实验性 Pro 二进制算子（conv/flex_attention）, jit算子（quant_bmm/quant_gemm）
 │       └── build_ops.yaml                   # .run / whl 的 --ops ALL 构建清单
 ├── python/                                  # Python 包入口、JIT loader、Torch / ACLNN 绑定
 ├── scripts/                                 # .run 打包、安装与卸载脚本

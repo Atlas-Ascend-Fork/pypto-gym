@@ -39,7 +39,8 @@ echo ""
 
 # ---- Step 1: 替换 modeling 代码 ----
 if [ ! -d "$TRANSFORMERS_DIR" ]; then
-    echo "[跳过] 未找到 $TRANSFORMERS_DIR — 该模型无需代码覆盖"
+    echo "[错误] 路径 $TRANSFORMERS_DIR 下找不到模型代码: $MODEL_NAME"
+    exit 1
 else
     for src in "$TRANSFORMERS_DIR"/modeling_*.py "$TRANSFORMERS_DIR"/configuration_*.py; do
         [ -f "$src" ] || continue
@@ -60,7 +61,8 @@ if [ -d "$PYPTO_OPS_DIR" ]; then
     find "$MODEL_PATH/${MODEL_NAME}_pto_kernels" -type d -name '__pycache__' -exec rm -rf {} + 2>/dev/null || true
     echo "[copy] pto_kernels/ ($(find "$PYPTO_OPS_DIR" -name '*.py' | wc -l) py files)"
 else
-    echo "[跳过] 未找到 $PYPTO_OPS_DIR — 融合算子稍后手动创建"
+    echo "[错误] 路径 $PYPTO_OPS_DIR 下找不到对应算子"
+    exit 1
 fi
 
 # ---- Step 3: 确保 config.json 有 auto_map ----

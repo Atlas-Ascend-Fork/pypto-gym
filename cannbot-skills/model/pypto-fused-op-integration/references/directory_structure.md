@@ -172,7 +172,7 @@ bash ../scripts/restore_model_patch.sh \
 
 脚本自动完成：备份 HF 原始代码 → 替换为华为修改版 → 写入 `pto_kernels/` → 确保 `auto_map` → 清除 HF 缓存。
 
-> 若 pypto-gym 仓库尚未包含此模型的修改版代码（`src/pypto_gym/transformers/{model_name}/`），可跳过此步骤，改为手动编写 `<script_dir>/restore_pypto_patch.sh`。
+> 若 pypto-gym 仓库尚未包含此模型的修改版代码（`src/pypto_gym/transformers/{model_name}/`），`restore_model_patch.sh` 会直接拦截并提示“找不到模型代码”，不会报告补丁还原成功。请改为手动编写 `<script_dir>/restore_pypto_patch.sh`。
 
 **性能对比（必须）：**
 
