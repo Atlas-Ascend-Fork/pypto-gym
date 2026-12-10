@@ -58,6 +58,34 @@ check_pto_isa_url() {
   exit 1
 }
 
+# PYPTO_RUN_URL 下载域名白名单(CWE-494): 与 PTO-ISA 相同策略, 仅允许从受控站点下载.
+PYPTO_RUN_URL_DOMAIN_WHITELIST=(
+    "ascend-ci.obs.cn-north-4.myhuaweicloud.com"
+)
+
+check_pypto_run_url() {
+  local url="$1"
+  local host
+  local allowed
+  if [[ "$url" != https://* ]]; then
+    echo "$(date +%Y%m%d.%H%M%S) : PYPTO_RUN_URL must use https scheme, refuse to download: $url"
+    exit 1
+  fi
+  host="${url#https://}"
+  host="${host%%/*}"      # 去掉 path
+  host="${host#*@}"       # 去掉 userinfo
+  host="${host%%:*}"      # 去掉 port
+  host="${host,,}"        # 域名比较统一小写
+  for allowed in "${PYPTO_RUN_URL_DOMAIN_WHITELIST[@]}"; do
+    if [ "$host" = "$allowed" ] || [[ "$host" == *."$allowed" ]]; then
+      echo "[INFO] pypto run url host '$host' passed download domain whitelist"
+      return 0
+    fi
+  done
+  echo "$(date +%Y%m%d.%H%M%S) : PYPTO_RUN_URL host '$host' is not in the download domain whitelist: ${PYPTO_RUN_URL_DOMAIN_WHITELIST[*]}"
+  exit 1
+}
+
 export ASCEND_GLOBAL_LOG_LEVEL=2
 export ASCEND_SLOG_PRINT_TO_STDOUT=0
 source /usr/local/Ascend/cann/set_env.sh
@@ -100,13 +128,39 @@ if ! bash "${pto_pkg}" --check; then
 fi
 echo "[INFO] pto-isa package downloaded and integrity-verified: ${pto_pkg}"
 
+# ==============================
+# 下载 pypto run 包(CWE-494): 与 PTO-ISA 一致, 下载与域名校验收敛在本脚本,
+# 传给 smoke 的是本地包路径; smoke 不再接受 URL / 自行下载.
+# ==============================
+PYPTO_RUN_PKG=""
+if [ -n "${PYPTO_RUN_URL:-}" ]; then
+    check_pypto_run_url "${PYPTO_RUN_URL}"
+    PYPTO_RUN_PKG_DIR="${WORKSPACE}/pypto_run_pkg"
+    mkdir -p "${PYPTO_RUN_PKG_DIR}"
+    PYPTO_RUN_PKG="${PYPTO_RUN_PKG_DIR}/pypto_run.tar.gz"
+    rm -f "${PYPTO_RUN_PKG}"
+    if ! wget -O "${PYPTO_RUN_PKG}" "${PYPTO_RUN_URL}"; then
+        echo "$(date +%Y%m%d.%H%M%S) : pypto run package download failed: ${PYPTO_RUN_URL}"
+        exit 1
+    fi
+    if [ ! -s "${PYPTO_RUN_PKG}" ]; then
+        echo "$(date +%Y%m%d.%H%M%S) : pypto run package is empty: ${PYPTO_RUN_PKG}"
+        exit 1
+    fi
+    echo "[INFO] pypto run package downloaded: ${PYPTO_RUN_PKG}"
+fi
+
 log "start run test case, please wait ..."
 echo "==============start smoke testing================="
 # PYPTO_RUN_URL: compile.sh(stage2) 已编好的 pypto run 包下载地址, 由 workflow run:| 导出
 #   (x86 -> pypto_run_x86.tar.gz / aarch64 -> pypto_run_arm.tar.gz);
-#   非空时 smoke 下载安装该包并跳过 pypto 源码构建, 为空时回退原 clone+build 流程
-bash pypto_gym_smoke.sh --src ${WORKSPACE} --pto_isa_pkg "${pto_pkg}" --src_target_branch master \
-    --f ${WORKSPACE}/pr_filelist.txt --ci --pypto_run_url "${PYPTO_RUN_URL:-}" 2>&1 | tee -a ./run_test.log
+#   非空时由本脚本校验域名并下载, 传给 smoke 本地包路径; 为空时 smoke 回退 clone+build.
+smoke_args=(--src "${WORKSPACE}" --pto_isa_pkg "${pto_pkg}" --src_target_branch master
+    --f "${WORKSPACE}/pr_filelist.txt" --ci)
+if [ -n "${PYPTO_RUN_PKG}" ]; then
+    smoke_args+=(--pypto_run_pkg "${PYPTO_RUN_PKG}")
+fi
+bash pypto_gym_smoke.sh "${smoke_args[@]}" 2>&1 | tee -a ./run_test.log
 smoke_rc=${PIPESTATUS[0]}
 
 # ==============================

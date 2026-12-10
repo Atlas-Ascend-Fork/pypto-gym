@@ -298,27 +298,52 @@ LOG_INFO "PYPTO_3RD_LIB_PATH=$PYPTO_3RD_LIB_PATH"
 # ======================================================================================================================
 # 3: 解析脚本参数
 # ======================================================================================================================
+# 带值选项校验: 缺值/空串/误吞后续选项均在 shift 2 前拦截并明确报错,
+# 避免 set -e 下 shift 失败静默退出, 或把后续标志当成取值。
+function require_option_value() {
+    local option="$1"
+    local value="${2-}"
+    if [[ -z "${value}" ]]; then
+        LOG_ERROR "Option ${option} requires a non-empty value"
+        exit 1
+    fi
+    if [[ "${value}" == -* ]]; then
+        LOG_ERROR "Option ${option} requires a value, but got option '${value}'"
+        exit 1
+    fi
+}
+
 SRC_DIR=""
 SRC_TARGET_BRANCH="master"  # 不传入本参数时默认是 master
 PTO_ISA_PKG=""              # 已由调用方(.gitcode/scripts/pre_smoke.sh)完成下载与校验的本地 .run 包路径, 非空时安装
-PYPTO_RUN_URL=""            # compile.sh 已编好的 pypto run 包下载地址, 非空时跳过 pypto 源码构建
+PYPTO_RUN_PKG=""            # 已由调用方完成下载/域名校验的本地 pypto run tar 包, 非空时跳过 pypto 源码构建
+PYPTO_RUN_URL=""            # [兼容旧调用方] pypto run 包下载地址, 新调用方应传 --pypto_run_pkg
 CI_MODE=false
 CHANGED_FILE_FROM_ARG=""
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --src)
+            require_option_value "$1" "${2-}"
             SRC_DIR="$2"
             shift 2
             ;;
         --src_target_branch)
+            require_option_value "$1" "${2-}"
             SRC_TARGET_BRANCH="$2"
             shift 2
             ;;
         --pto_isa_pkg)
+            require_option_value "$1" "${2-}"
             PTO_ISA_PKG="$2"
             shift 2
             ;;
+        --pypto_run_pkg)
+            require_option_value "$1" "${2-}"
+            PYPTO_RUN_PKG="$2"
+            shift 2
+            ;;
         --pypto_run_url)
+            require_option_value "$1" "${2-}"
             PYPTO_RUN_URL="$2"
             shift 2
             ;;
@@ -327,6 +352,7 @@ while [[ $# -gt 0 ]]; do
             shift
             ;;
         --f)
+            require_option_value "$1" "${2-}"
             CHANGED_FILE_FROM_ARG="$2"  # <-- 接收 --f 参数
             shift 2
             ;;
@@ -390,28 +416,72 @@ fi
 LOG_DO source "$SETENV_SH"
 
 # 获取 pypto run 包:
-#   PYPTO_RUN_URL 非空 -> 下载 compile.sh(stage2) 已编好的 pypto run 包, 跳过 pypto 源码构建,
-#                        按 install_pypto_run 期望的 <repo>/build_out 目录摆放
-#   为空               -> 回退原流程: clone pypto 源码(与 gym 同级)
+#   PYPTO_RUN_PKG 非空 -> 使用调用方已下载/校验的本地 tar 包, 跳过 pypto 源码构建
+#   PYPTO_RUN_URL 非空 -> [兼容旧调用方] 校验域名后下载, 跳过 pypto 源码构建
+#   两者都为空         -> 回退原流程: clone pypto 源码(与 gym 同级)
 work_dir="$SRC_DIR"
 # 定位上级目录
 work_parent_dir="${work_dir}/.."
 target_repo="${work_parent_dir}/pypto"
 
-if [ -n "${PYPTO_RUN_URL}" ]; then
-    LOG_INFO "PYPTO_RUN_URL=${PYPTO_RUN_URL}, fetch prebuilt PyPTO run package"
+# PYPTO_RUN_URL 下载域名白名单: 仅允许从受控站点下载, 防止任意 URL 下载后执行(CWE-494).
+PYPTO_RUN_URL_DOMAIN_WHITELIST=(
+    "ascend-ci.obs.cn-north-4.myhuaweicloud.com"
+)
+
+check_pypto_run_url() {
+    local url="$1"
+    local host
+    local allowed
+    if [[ "${url}" != https://* ]]; then
+        LOG_ERROR "PYPTO_RUN_URL must use https scheme, refuse to download: ${url}"
+        exit 1
+    fi
+    host="${url#https://}"
+    host="${host%%/*}"      # 去掉 path
+    host="${host#*@}"       # 去掉 userinfo
+    host="${host%%:*}"      # 去掉 port
+    host="${host,,}"        # 域名比较统一小写
+    for allowed in "${PYPTO_RUN_URL_DOMAIN_WHITELIST[@]}"; do
+        if [ "${host}" = "${allowed}" ] || [[ "${host}" == *."${allowed}" ]]; then
+            LOG_INFO "pypto run url host '${host}' passed download domain whitelist"
+            return 0
+        fi
+    done
+    LOG_ERROR "PYPTO_RUN_URL host '${host}' is not in the download domain whitelist: ${PYPTO_RUN_URL_DOMAIN_WHITELIST[*]}"
+    exit 1
+}
+
+if [ -n "${PYPTO_RUN_PKG}" ] || [ -n "${PYPTO_RUN_URL}" ]; then
+    if [ -n "${PYPTO_RUN_PKG}" ]; then
+        if [ ! -f "${PYPTO_RUN_PKG}" ]; then
+            LOG_ERROR "PYPTO_RUN_PKG file not found: ${PYPTO_RUN_PKG}"
+            exit 1
+        fi
+        LOG_INFO "use caller-verified local PyPTO run package: ${PYPTO_RUN_PKG}"
+    else
+        check_pypto_run_url "${PYPTO_RUN_URL}"
+        LOG_INFO "PYPTO_RUN_URL=${PYPTO_RUN_URL}, fetch prebuilt PyPTO run package"
+    fi
     rm -rf "${target_repo}"
     mkdir -p "${target_repo}/build_out"
     pushd "${target_repo}" > /dev/null || exit 1
-    if ! wget -q -O pypto_run.tar.gz "${PYPTO_RUN_URL}"; then
-        LOG_ERROR "Download prebuilt PyPTO run package failed: ${PYPTO_RUN_URL}"
-        exit 1
+    if [ -n "${PYPTO_RUN_PKG}" ]; then
+        if ! tar -zxf "${PYPTO_RUN_PKG}" -C build_out; then
+            LOG_ERROR "Extract prebuilt PyPTO run package failed: ${PYPTO_RUN_PKG}"
+            exit 1
+        fi
+    else
+        if ! wget -q -O pypto_run.tar.gz "${PYPTO_RUN_URL}"; then
+            LOG_ERROR "Download prebuilt PyPTO run package failed: ${PYPTO_RUN_URL}"
+            exit 1
+        fi
+        if ! tar -zxf pypto_run.tar.gz -C build_out; then
+            LOG_ERROR "Extract prebuilt PyPTO run package failed"
+            exit 1
+        fi
+        rm -f pypto_run.tar.gz
     fi
-    if ! tar -zxf pypto_run.tar.gz -C build_out; then
-        LOG_ERROR "Extract prebuilt PyPTO run package failed"
-        exit 1
-    fi
-    rm -f pypto_run.tar.gz
     echo "========== prebuilt PyPTO run package =========="
     ls build_out
     echo "================================================"
@@ -485,12 +555,12 @@ LOG_DO "$PYTHON3_EXE" --version
 LOG_DO "$PYTHON3_EXE" -m pip list
 LOG_DO "npu-smi" "info"
 
-# 编 pypto run 包(仅源码构建分支; PYPTO_RUN_URL 非空时已由 compile 产物替代)。
+# 编 pypto run 包(仅源码构建分支; 已有预编译包时跳过)。
 # 不要传 --just_build_whl，
 # 也不要传 --models/-u/-s，避免在 PyPTO 仓库内提前执行其自身测试。
 # $target_repo 是本脚本前面克隆的 pypto 仓(与 gym 同级), gym 的 build_ci.py 职责已修正为
 # 构建 gym 自身产物(whl/custom run), 不再代理 pypto 构建.
-if [ -z "${PYPTO_RUN_URL}" ]; then
+if [ -z "${PYPTO_RUN_URL}" ] && [ -z "${PYPTO_RUN_PKG}" ]; then
     if run_pypto_build "$PYTHON3_EXE" "$target_repo" \
         --clean \
         --verbose \

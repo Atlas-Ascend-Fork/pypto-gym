@@ -37,8 +37,8 @@ Usage:
 
     Common options:
         --pkg-type: Specify product type (whl/run)
-        --ops: Specify operators to build (comma separated, default ALL;
-               run ALL reads ops/pro/build_ops.yaml)
+        --ops: Specify operators to build (comma or semicolon separated,
+               default ALL; run ALL reads ops/pro/build_ops.yaml)
         --no-torch-bindings: Omit precompiled Torch bindings (ACLNN-only artifact);
                              bindings are enabled by default for both whl and run
         --soc: Specify soc version (currently ascend950 only;
@@ -74,6 +74,7 @@ import logging
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import signal
 import shlex
@@ -147,7 +148,16 @@ class FeatureParam(CMakeParam):
         :param args: Parsed command-line arguments
         """
         self.pkg_type: str = args.pkg_type  # Product type: whl (aot native) / run (built-in)
-        self.ops: str = args.ops or "ALL"  # Operators to build (comma separated)
+        # Normalize before interpolating into the CMake command: strip whitespace,
+        # drop duplicates/empty entries, keep the historical empty -> ALL fallback.
+        # Only operator names are allowed, otherwise the value could inject extra
+        # CMake arguments after shlex.split().
+        ops = [part.strip() for part in (args.ops or "ALL").replace(";", ",").split(",")
+               if part.strip()]
+        invalid = [part for part in ops if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", part)]
+        if invalid:
+            raise ValueError(f"invalid --ops entries: {invalid}")
+        self.ops: str = ",".join(dict.fromkeys(ops)) or "ALL"
         self.soc: str = args.soc or "ascend950"  # Soc versions (comma separated)
         self.whl_isolation: bool = args.isolation  # Compile whl package in isolation mode
         # Community full wheel plat tag (e.g. manylinux2014_x86_64), forwarded to
@@ -222,7 +232,8 @@ class FeatureParam(CMakeParam):
             nargs="?",
             type=str,
             default="ALL",
-            help="operators to build (comma separated); run ALL uses ops/pro/build_ops.yaml. Default ALL.",
+            help="operators to build (comma or semicolon separated); run ALL uses "
+                 "ops/pro/build_ops.yaml. Default ALL.",
         )
         parser.add_argument(
             "--soc",
@@ -913,43 +924,25 @@ class BuildCtrl(CMakeParam):
         _, duration = self._run_build_cmd(cmd=cmd)
         logging.info("CMake Build[%s] success, %s", soc, duration)
 
-    def _discover_op_dirs(self) -> Dict[str, Path]:
-        """Discover operator dirs that have a tests/ directory (ops/{pro,tensor} only)."""
-        found: Dict[str, Path] = {}
-        for paradigm in ("pro", "tensor"):
-            root = self.src_root / "ops" / paradigm
-            for tests_dir in sorted(root.glob("**/tests")):
-                op_dir = tests_dir.parent
-                if not (op_dir / "op_host").is_dir():
-                    continue
-                found[op_dir.name] = op_dir
-        return found
-
     def selected_op_dirs(self) -> List[Path]:
         """Resolve --ops into operator dirs for stest.
 
-        ALL resolves through the build manifest (build_ops.yaml) for both pkg
-        types: the cmake side builds exactly the manifest ops, so stest must
-        scope to the same set — collecting tests of unbuilt ops fails at
-        `pypto_gym.<op>` attribute lookup in the installed wheel.
+        The scope is resolved by the same selector as the binary build, so stest
+        always mirrors the built operator set: ALL resolves through the build
+        manifest (build_ops.yaml), while explicit lists accept both ',' and ';'
+        separators and ignore duplicates. Collecting tests of unbuilt ops fails
+        at `pypto_gym.<op>` attribute lookup in the installed wheel.
         """
-        found = self._discover_op_dirs()
-        if self.feature.ops.strip().upper() == "ALL":
-            scope = subprocess.run(
-                [sys.executable, str(self.src_root / "cmake/scripts/select_run_ops.py"),
-                 "--source-root", str(self.src_root), "--ops", "ALL", "--format", "paths"],
-                check=True, capture_output=True, text=True)
-            selected = [self.src_root / path for path in scope.stdout.splitlines()]
-            missing = [str(op) for op in selected if not (op / "tests").is_dir()]
-            if missing:
-                raise RuntimeError(f"listed operator tests not found for {missing}")
-            return selected
-        names = [n.strip() for n in self.feature.ops.split(",") if n.strip()]
-        missing = [n for n in names if n not in found]
-        if missing:
+        try:
+            selected = self._selected_build_dirs()
+        except subprocess.CalledProcessError as error:
+            detail = (error.stderr or error.stdout or "").strip()
             raise RuntimeError(
-                f"operator tests not found for {missing}; available: {sorted(found)}")
-        return [found[n] for n in names]
+                f"invalid --ops {self.feature.ops!r}: {detail or error}") from error
+        missing = [str(op) for op in selected if not (op / "tests").is_dir()]
+        if missing:
+            raise RuntimeError(f"listed operator tests not found for {missing}")
+        return selected
 
     def _pytest_filter_args(self) -> List[str]:
         expr = self.tests.filter_expr
