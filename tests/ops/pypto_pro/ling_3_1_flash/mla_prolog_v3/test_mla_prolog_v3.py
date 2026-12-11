@@ -23,7 +23,7 @@ if __name__ == "__main__":
     test_file = Path(__file__).resolve()
     sys.path.insert(0, str(test_file.parents[5]))
 
-from ops.pypto_pro.ling_3_1_flash.mla_prolog_v3.mla_prolog_v3_impl import (
+from ops.pro.ling_3_1_flash.mla_prolog_v3.mla_prolog_v3_impl import (
     mla_prolog_v3, mla_prolog_v3_cv_qr, mla_prolog_v3_split_m, mla_prolog_v3_up_macro,
 )
 from tests.ops.pypto_pro.ling_3_1_flash.mla_prolog_v3.mla_prolog_v3_golden import (
