@@ -295,7 +295,7 @@ def _indexer_compute_weights(inputs, dims):
     d = dims["idx_head_dim"]
     x_dtype = x.dtype
 
-    # matmul use float32 for arm, arm平台matmul在bfloat16数据类型下表现跟x86不一致，通过升精度保证正确性
+    # Use float32 matmul on Arm because bfloat16 matmul behaves differently on Arm and x86.
     weights = torch.matmul(x.to(torch.float32),
                            w_idx_proj.to(torch.float32)).to(x_dtype).to(torch.float32)  # (b, s, n)
     weights = weights * (n ** -0.5) * (d ** -0.5)
@@ -350,7 +350,7 @@ def gen_data(case_name):
         raise Exception(f"Can't get func to gen golden, Case({case_name})")
 
     seed = 7
-    # PyTorch 随机数生成器
+    # PyTorch random number generator.
     torch.manual_seed(seed)
     dims = gen_dims(params)
     inputs = gen_inputs(dims, torch.bfloat16)
