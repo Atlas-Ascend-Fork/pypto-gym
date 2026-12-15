@@ -41,17 +41,17 @@ def gen_uniform_data(data_shape, min_value, max_value, dtype):
     # 特殊情况：全零张量
     if min_value == 0 and max_value == 0:
         return torch.zeros(data_shape, dtype=dtype)
-    # 布尔类型处理：等概率生成True/False
+    # Generate True and False with equal probability for boolean inputs.
     if dtype == torch.bool:
-        # 生成[0,2)的整数，转换为bool即等概率True/False
+        # Sample integers in [0, 2) and cast to bool to obtain equally likely True and False values.
         return torch.randint(0, 2, data_shape, dtype=dtype)
-    # 浮点类型：[min_value, max_value)
+    # Floating-point range: [min_value, max_value).
     if torch.is_floating_point(torch.tensor(0, dtype=dtype)):
-        # torch.rand生成[0,1)，缩放后得到[min_value, max_value)
+        # Scale torch.rand samples from [0, 1) to [min_value, max_value).
         return min_value + (max_value - min_value) * torch.rand(data_shape, dtype=dtype)
-    # 整数类型：[min_value, max_value)
+    # Integer range: [min_value, max_value).
     else:
-        # torch.randint的high参数为开区间，直接对应[min_value, max_value)
+        # The high argument to torch.randint is exclusive, matching [min_value, max_value).
         return torch.randint(low=min_value, high=max_value, size=data_shape, dtype=dtype)
 
 
@@ -98,7 +98,7 @@ def compute_attention_aq(input_data, params, s2_tile):
                 slc_nope = torch.zeros([s2_tile_cur, kv_lora_rank + 2 * qk_rope_dim + 4 * 4], dtype=torch.int8)
                 slc_kv_up = torch.zeros([s2_tile_cur, kv_lora_rank + qk_rope_dim], dtype=input_dtype)
 
-                # 当前b&s1&s2 topk_index  --->  kvCache的offset
+                # Use topk_index for the current b, s1, and s2 as the kvCache offset.
                 offset = torch.zeros([s2_tile_cur], dtype=torch.int32)
                 for cur_s2_idx in range(s2_tile_cur):
                     s2_idx_tmp = s2_start + cur_s2_idx
@@ -108,7 +108,7 @@ def compute_attention_aq(input_data, params, s2_tile):
                     tail = topk_index % block_size
                     offset[cur_s2_idx] = slc_block_idx * block_size + tail
 
-                # 索引 kvCache
+                # Index kvCache.
                 for cur_s2_idx in range(s2_tile_cur):
                     slc_idx = offset[cur_s2_idx]
                     slc_nope[cur_s2_idx, :] = nope_cache_2d[slc_idx, :]
@@ -216,7 +216,7 @@ def gen_gather_select_attention_golden_aq(dtype, bn1n2s1, is_kn_quant, actual_se
     else:
         raise RuntimeError("unsupported actual_seq data type")
 
-    # 1. 定义shape
+    # 1. Define shapes.
     shape_q = [b, s_q, n_q, d_q]
 
     block_num_per_batch = []
@@ -263,7 +263,7 @@ def gen_gather_select_attention_golden_aq(dtype, bn1n2s1, is_kn_quant, actual_se
     kn_scales = kn_scales.reshape(block_num * block_size, 4)
     kr = kr.reshape(block_num * block_size, qk_rope_dim)
 
-    # nope_cache: kv尾轴512 int8， kr尾轴64 bf16/fp16，kv scale尾轴4 fp32，共656
+    # nope_cache last axis: 512 int8 KV, 64 bf16/fp16 KR, and 4 fp32 KV scale values, for a total width of 656.
     nope_cache_2d = torch.zeros([block_num * block_size, kv_lora_rank + qk_rope_dim * 2 + 4 * 4], dtype=torch.int8)
 
     # [:, 0:512]
@@ -281,7 +281,7 @@ def gen_gather_select_attention_golden_aq(dtype, bn1n2s1, is_kn_quant, actual_se
     q_nope = q_nope.reshape(b * s_q * n_q, kv_lora_rank)
     q_rope = q_rope.reshape(b * s_q * n_q, qk_rope_dim)
 
-    # 3. 计算attention
+    # 3. Compute attention.
     params = [n_q, block_size, scalar, topk, kv_lora_rank, qk_rope_dim]
     input_data = [q_nope, q_rope, nope_cache_2d, topk_indices, block_table, actual_seq]
 
@@ -307,7 +307,7 @@ def do_test_sparse_attention_func_aq(bn1n2s1, actual_seq, input_params, input_da
             s_kv_tile=2048,
             c1_tile_shape=[128, 128, 128, 128, 128, 128],
             v1_tile_shape=[8, 2048],
-            c2_tile_shape=[128, 128, 128, 128, 128, 128],  # C1的N轴与C2的K轴一致
+            c2_tile_shape=[128, 128, 128, 128, 128, 128],  # The C1 N axis matches the C2 K axis.
             v2_tile_shape=[64, 128],
         )
     else:
@@ -490,7 +490,7 @@ def gen_gather_select_attention_golden_aq_950(dtype, bn1n2s1, is_kn_quant, actua
     else:
         raise RuntimeError("unsupported actual_seq data type")
 
-    # 1. 定义shape
+    # 1. Define shapes.
     shape_q = [b, s_q, n_q, d_q]
 
     block_num_per_batch = []
@@ -537,7 +537,7 @@ def gen_gather_select_attention_golden_aq_950(dtype, bn1n2s1, is_kn_quant, actua
     kn_scales = kn_scales.reshape(block_num * block_size, 4)
     kr = kr.reshape(block_num * block_size, qk_rope_dim)
 
-    # nope_cache: kv尾轴512 int8， kr尾轴64 bf16/fp16，kv scale尾轴4 fp32，共656
+    # nope_cache last axis: 512 int8 KV, 64 bf16/fp16 KR, and 4 fp32 KV scale values, for a total width of 656.
     nope_cache_2d = torch.zeros([block_num * block_size, kv_lora_rank + qk_rope_dim * 2 + 4 * 4], dtype=torch.int8)
 
     # [:, 0:512]
@@ -555,7 +555,7 @@ def gen_gather_select_attention_golden_aq_950(dtype, bn1n2s1, is_kn_quant, actua
     q_nope = q_nope.reshape(b * s_q * n_q, kv_lora_rank)
     q_rope = q_rope.reshape(b * s_q * n_q, qk_rope_dim)
 
-    # 3. 计算attention
+    # 3. Compute attention.
     params = [n_q, block_size, scalar, topk, kv_lora_rank, qk_rope_dim]
     input_data = [q_nope, q_rope, nope_cache_2d, topk_indices, block_table, actual_seq]
 
@@ -626,7 +626,7 @@ def do_test_sparse_attention_func_aq_950(bn1n2s1, actual_seq, input_params, inpu
 
 
 def get_case_config(case_name: str):
-    # case参数配置字典，key为case名称，value为对应的参数元组(bn1n2s1, is_kn_quant, actual_seq)
+    # Map each case name to its parameter tuple (bn1n2s1, is_kn_quant, actual_seq).
     test_case_config = {
         "sfa_bf16_b4_s2_seq64K_total_int8_d": ((4, 128, 1, 2), 1, [65536, 16381, 666, 15]),
         "sfa_bf16_b4_s2_seq64K_per_int8_d": ((4, 128, 1, 2), 1, [65536] * 4),
