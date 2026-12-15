@@ -297,7 +297,7 @@ def gen_gather_select_attention_golden(dtype, bn1n2s1, is_kn_quant, actual_seq, 
             raise RuntimeError("unsupported actual_seq list length")
     else:
         raise RuntimeError("unsupported actual_seq data type")
-    # 1. 定义shape
+    # 1. Define shapes.
     shape_q = [b, s_q, n_q, d_q]
 
     block_num_per_batch = []
@@ -322,7 +322,7 @@ def gen_gather_select_attention_golden(dtype, bn1n2s1, is_kn_quant, actual_seq, 
                                           block_num, block_size, kv_lora_rank, qk_rope_dim,
                                           is_kn_quant)
 
-    # 3. 计算attention
+    # 3. Compute attention.
     params = [block_size, scalar, topk, kv_lora_rank, is_kn_quant]
     input_data = [q_bsnd, kn, kr, kn_scales, topk_indices, block_table, actual_seq]
 
@@ -413,7 +413,7 @@ def do_test_sparse_attention_func(bn1n2s1, actual_seq, input_params, input_data,
 
 
 def get_case_config(case_name: str):
-    # case参数配置字典，key为case名称，value为对应的参数元组(bn1n2s1, is_kn_quant, actual_seq)
+    # Map each case name to its parameter tuple (bn1n2s1, is_kn_quant, actual_seq).
     test_case_config = {
         "sfa_bf16_b4_s2_seq64K_total_int8_d": (
             (4, 128, 1, 2), 1, [65536, 16381, 666, 15], 0
