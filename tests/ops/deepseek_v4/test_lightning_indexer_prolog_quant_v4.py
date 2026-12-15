@@ -74,17 +74,17 @@ def gen_uniform_data(data_shape, min_value, max_value, dtype):
     # 特殊情况：全零张量
     if min_value == 0 and max_value == 0:
         return torch.zeros(data_shape, dtype=dtype)
-    # 布尔类型处理：等概率生成True/False
+    # Generate True and False with equal probability for boolean inputs.
     if dtype == torch.bool:
-        # 生成[0,2)的整数，转换为bool即等概率True/False
+        # Sample integers in [0, 2) and cast to bool to obtain equally likely True and False values.
         return torch.randint(0, 2, data_shape, dtype=dtype)
-    # 浮点类型：[min_value, max_value)
+    # Floating-point range: [min_value, max_value).
     if torch.is_floating_point(torch.tensor(0, dtype=dtype)):
-        # torch.rand生成[0,1)，缩放后得到[min_value, max_value)
+        # Scale torch.rand samples from [0, 1) to [min_value, max_value).
         return min_value + (max_value - min_value) * torch.rand(data_shape, dtype=dtype)
-    # 整数类型：[min_value, max_value)
+    # Integer range: [min_value, max_value).
     else:
-        # torch.randint的high参数为开区间，直接对应[min_value, max_value)
+        # The high argument to torch.randint is exclusive, matching [min_value, max_value).
         return torch.randint(
             low=min_value, high=max_value, size=data_shape, dtype=dtype
         )
@@ -132,7 +132,7 @@ def compute_quant_lightning_indexer_prolog(inputs, params):
     q = torch.cat([q_nope, q_roped], dim=-1)
 
     # hadamard
-    # matmul use float32 for arm, arm平台matmul在bfloat16数据类型下表现跟x86不一致，通过升精度保证正确性
+    # Use float32 matmul on Arm because bfloat16 matmul behaves differently on Arm and x86.
     # (t, idx_nq, head_dim) @ (1, head_dim, head_dim) -> (t, idx_nq, head_dim)
     q_hadamard = torch.matmul(
         q.to(torch.float32), hadamard.reshape(1, head_dim, head_dim).to(torch.float32)
@@ -140,7 +140,7 @@ def compute_quant_lightning_indexer_prolog(inputs, params):
     q_int8, q_scale = quant_golden(q_hadamard)
     q_scale = q_scale.to(torch.float16).reshape(t, idx_nq)
 
-    # matmul use float32 for arm, arm平台matmul在bfloat16数据类型下表现跟x86不一致，通过升精度保证正确性
+    # Use float32 matmul on Arm because bfloat16 matmul behaves differently on Arm and x86.
     weights = (
         torch.matmul(x.to(torch.float32), weights_proj.to(torch.float32))
         .to(calc_dtype)
