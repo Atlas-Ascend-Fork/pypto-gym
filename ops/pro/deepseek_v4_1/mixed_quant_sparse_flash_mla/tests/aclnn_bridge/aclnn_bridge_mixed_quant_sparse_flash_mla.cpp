@@ -25,37 +25,48 @@
  * 消费: pytest --mode aclnn → 根 conftest.py 注入 sys.path →
  *       op_caller.get_op_caller("mixed_quant_sparse_flash_mla")
  *
- * jit/aclnn 入口签名一致约定: `metadata` 作为普通输入张量传给 aclnn 接口;
- * `block_dim` / `fd_enable` 由框架 host tiling 决定, 参数被接受但忽略,
+ * jit/aclnn 入口签名一致约定: `metadata` / `tiling_device` 作为普通输入张量传给
+ * aclnn 接口; `block_dim` / `fd_enable` 由框架 host tiling 决定, 参数被接受但忽略,
  * 其余参数语义与 jit 入口一一对应.
  *
- * 注意: ValueDepend(int32) 输入(cu_seqlens_q / *_topk_length)在自动生成的
- * aclnn 接口中的形态以生成头 aclnn_mixed_quant_sparse_flash_mla.h 为准;
- * 若生成器为它们产出了 aclIntArray 形参, 需按头文件调整本桥的转换.
+ * 注意: 本桥的 C 函数指针签名必须与自动生成头
+ * build/<soc>/autogen/aclnn_mixed_quant_sparse_flash_mla.h 严格一致. 当前接口中
+ * `cu_seqlens_q` / `*_topk_length` 已改为 aclTensor, 且 `metadata` 后新增必选
+ * `tiling_device`. 头文件变化时需同步本文件的 typedef 与调用实参顺序.
  */
 
 #include "aclnn_bridge_common.h"
 
 namespace {
 
-using gym_test_bridge::destroy_acl_int_array;
 using gym_test_bridge::destroy_acl_tensor;
 using gym_test_bridge::get_current_npu_stream;
 using gym_test_bridge::get_opapi_func;
-using gym_test_bridge::make_acl_int_array;
 using gym_test_bridge::make_acl_tensor;
 
 // 形参顺序 = 自动生成头 aclnn_mixed_quant_sparse_flash_mla.h
-// (ValueDepend int32 输入经 aclIntArray int64 host 值承载).
+// (ValueDepend 输入在当前接口中是 aclTensor, metadata 后紧跟必选 tiling_device).
 typedef aclnnStatus (*aclnnMixedQuantSparseFlashMlaGetWorkspaceSizeFunc)(
-    const aclTensor *, const aclTensor *, const aclTensor *, const aclTensor *,
-    const aclIntArray *, const aclTensor *,
-    const aclTensor *, const aclTensor *, const aclTensor *,
-    const aclIntArray *, const aclIntArray *,
-    const aclTensor *,
-    char *, char *, double,
-    const aclTensor *, const aclTensor *,
-    uint64_t *, aclOpExecutor **);
+    const aclTensor *q,
+    const aclTensor *ori_kv,
+    const aclTensor *ori_sparse_indices,
+    const aclTensor *ori_block_table,
+    const aclTensor *ori_topk_length,
+    const aclTensor *sinks,
+    const aclTensor *cmp_kv,
+    const aclTensor *cmp_sparse_indices,
+    const aclTensor *cmp_block_table,
+    const aclTensor *cmp_topk_length,
+    const aclTensor *cu_seqlens_q,
+    const aclTensor *metadata,
+    const aclTensor *tiling_device,
+    char *layout_q,
+    char *layout_kv,
+    double softmax_scale,
+    const aclTensor *out,
+    const aclTensor *lse,
+    uint64_t *workspace_size,
+    aclOpExecutor **executor);
 typedef aclnnStatus (*aclnnMixedQuantSparseFlashMlaFunc)(
     void *, uint64_t, aclOpExecutor *, aclrtStream);
 
@@ -72,6 +83,7 @@ PYBIND11_MODULE(aclnn_bridge_mixed_quant_sparse_flash_mla, m) {
              torch::Tensor cu_seqlens_q,
              torch::Tensor sinks,
              c10::optional<torch::Tensor> metadata,
+             c10::optional<torch::Tensor> tiling_device,
              int64_t quant_mode,
              c10::optional<double> softmax_scale,
              c10::optional<torch::Tensor> cmp_kv,
@@ -97,6 +109,8 @@ PYBIND11_MODULE(aclnn_bridge_mixed_quant_sparse_flash_mla, m) {
               TORCH_CHECK(quant_mode == 1, "aclnn: only quant_mode=1 is supported");
               TORCH_CHECK(metadata.has_value() && metadata->defined(),
                           "aclnn: metadata is required");
+              TORCH_CHECK(tiling_device.has_value() && tiling_device->defined(),
+                          "aclnn: tiling_device is required");
               TORCH_CHECK(layout_q == "TND" && layout_kv == "PA_BBND",
                           "aclnn: only layout_q='TND', layout_kv='PA_BBND' are supported");
 
@@ -116,43 +130,40 @@ PYBIND11_MODULE(aclnn_bridge_mixed_quant_sparse_flash_mla, m) {
               std::string layout_q_value = layout_q;
               std::string layout_kv_value = layout_kv;
 
-              // ValueDepend inputs become aclIntArray (int64 host values); the
-              // kernel reads them as int64 device tensors after framework sync.
-              std::vector<torch::Tensor> host_arrays;
-              auto to_int_array = [&host_arrays](const c10::optional<torch::Tensor> &tensor) -> aclIntArray * {
-                  if (!tensor.has_value() || !tensor->defined()) {
-                      return nullptr;
-                  }
-                  host_arrays.push_back(tensor->to(at::kCPU, at::kLong).contiguous());
-                  return make_acl_int_array(host_arrays.back(), host_arrays);
-              };
-              aclIntArray *ori_len_arr = to_int_array(ori_topk_length);
-              aclIntArray *cmp_len_arr = to_int_array(cmp_topk_length);
-              aclIntArray *cu_arr = to_int_array(cu_seqlens_q);
-
-              std::vector<aclTensor *> acl_inputs = {
-                  make_acl_tensor(q),
-                  make_acl_tensor(ori_kv),
-                  make_acl_tensor(ori_sparse_indices),
-                  make_acl_tensor(ori_block_table),
-                  make_acl_tensor(sinks),
-                  make_acl_tensor(cmp_kv),
-                  make_acl_tensor(cmp_sparse_indices),
-                  make_acl_tensor(cmp_block_table)};
+              // 当前接口中所有输入(含 ValueDepend 的 cu_seqlens_q / *_topk_length
+              // 与必选 tiling_device)都是 aclTensor; 可选输入缺省时 make_acl_tensor
+              // 返回 nullptr.
+              aclTensor *q_t = make_acl_tensor(q);
+              aclTensor *ori_kv_t = make_acl_tensor(ori_kv);
+              aclTensor *ori_sparse_indices_t = make_acl_tensor(ori_sparse_indices);
+              aclTensor *ori_block_table_t = make_acl_tensor(ori_block_table);
+              aclTensor *ori_len_t = make_acl_tensor(ori_topk_length);
+              aclTensor *sinks_t = make_acl_tensor(sinks);
+              aclTensor *cmp_kv_t = make_acl_tensor(cmp_kv);
+              aclTensor *cmp_sparse_indices_t = make_acl_tensor(cmp_sparse_indices);
+              aclTensor *cmp_block_table_t = make_acl_tensor(cmp_block_table);
+              aclTensor *cmp_len_t = make_acl_tensor(cmp_topk_length);
+              aclTensor *cu_t = make_acl_tensor(cu_seqlens_q);
               aclTensor *metadata_t = make_acl_tensor(*metadata);
-              std::vector<aclTensor *> acl_outputs = {
-                  make_acl_tensor(out_t), make_acl_tensor(lse_t)};
+              aclTensor *tiling_device_t = make_acl_tensor(tiling_device);
+              aclTensor *out_acl = make_acl_tensor(out_t);
+              aclTensor *lse_acl = make_acl_tensor(lse_t);
+              std::vector<aclTensor *> acl_tensors = {
+                  q_t, ori_kv_t, ori_sparse_indices_t, ori_block_table_t,
+                  ori_len_t, sinks_t, cmp_kv_t, cmp_sparse_indices_t,
+                  cmp_block_table_t, cmp_len_t, cu_t, metadata_t,
+                  tiling_device_t, out_acl, lse_acl};
 
               uint64_t workspace_size = 0;
               aclOpExecutor *executor = nullptr;
               aclnnStatus status = get_ws_size(
-                  acl_inputs[0], acl_inputs[1], acl_inputs[2], acl_inputs[3],
-                  ori_len_arr, acl_inputs[4],
-                  acl_inputs[5], acl_inputs[6], acl_inputs[7],
-                  cmp_len_arr, cu_arr,
-                  metadata_t,
+                  q_t, ori_kv_t, ori_sparse_indices_t, ori_block_table_t,
+                  ori_len_t, sinks_t,
+                  cmp_kv_t, cmp_sparse_indices_t, cmp_block_table_t,
+                  cmp_len_t,
+                  cu_t, metadata_t, tiling_device_t,
                   layout_q_value.data(), layout_kv_value.data(), scale_v,
-                  acl_outputs[0], acl_outputs[1],
+                  out_acl, lse_acl,
                   &workspace_size, &executor);
 
               if (status == 0) {
@@ -168,16 +179,9 @@ PYBIND11_MODULE(aclnn_bridge_mixed_quant_sparse_flash_mla, m) {
                   status = aclnn_op(workspace_addr, workspace_size, executor, stream);
               }
 
-              for (auto *tensor : acl_inputs) {
+              for (auto *tensor : acl_tensors) {
                   destroy_acl_tensor(tensor);
               }
-              for (auto *tensor : acl_outputs) {
-                  destroy_acl_tensor(tensor);
-              }
-              destroy_acl_tensor(metadata_t);
-              destroy_acl_int_array(ori_len_arr);
-              destroy_acl_int_array(cmp_len_arr);
-              destroy_acl_int_array(cu_arr);
               TORCH_CHECK(status == 0, "aclnnMixedQuantSparseFlashMla call failed, status=", status);
 
               pybind11::dict result;
@@ -192,6 +196,7 @@ PYBIND11_MODULE(aclnn_bridge_mixed_quant_sparse_flash_mla, m) {
           pybind11::arg("cu_seqlens_q"),
           pybind11::arg("sinks"),
           pybind11::arg("metadata") = pybind11::none(),
+          pybind11::arg("tiling_device") = pybind11::none(),
           pybind11::arg("quant_mode") = 1,
           pybind11::arg("softmax_scale") = pybind11::none(),
           pybind11::arg("cmp_kv") = pybind11::none(),
