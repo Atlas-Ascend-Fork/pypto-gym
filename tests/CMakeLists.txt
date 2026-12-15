@@ -7,8 +7,8 @@
 # INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY OR FITNESS FOR A PARTICULAR PURPOSE.
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
-# 测试侧 CMake 入口: 仅承载测试用 C++ 目标(pytest 用例不参与构建).
-# 由根 CMakeLists 在 ENABLE_TESTS 时引入; 逐级 add_subdirectory 向下扩展.
-# 聚合目标: 默认构建时编译所有测试侧桥(ENABLE_TESTS 已开启, 仅测试构建使用).
+# Test CMake entry point for C++ test targets only. Pytest cases are outside the build.
+# The root CMakeLists includes this directory when ENABLE_TESTS is set. Subdirectories are added recursively.
+# The aggregate target builds all test bridges by default when ENABLE_TESTS is set.
 add_custom_target(gym_test_bridges ALL)
 add_subdirectory(ops)
