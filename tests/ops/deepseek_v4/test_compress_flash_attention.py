@@ -61,7 +61,7 @@ class AttentionConfig:
     block_size: int = 128
     cmp_ratio: int = 128
     max_blocks: int = 0
-    actual_seq: torch.Tensor = None  # 改为 torch.Tensor 类型
+    actual_seq: torch.Tensor = None  # Use torch.Tensor values.
     block_table_batch: int = 0
     kv_num_blocks: int = 0
 
@@ -72,16 +72,16 @@ def gen_block_table(actual_seq_len, block_size, block_table_shape, cmp_ratio=128
 
     if enable_win:
         cmp_ratio = 1
-    # 处理 torch tensor 类型的 actual_seq_len
+    # Handle actual_seq_len when it is a torch.Tensor.
     for actual_seq in actual_seq_len:
         block_num_per_batch.append(math.ceil(actual_seq.item() // cmp_ratio / block_size))
         block_num += math.ceil(actual_seq.item() / block_size)
 
-    # 使用 torch 替换 numpy
+    # Use PyTorch in place of NumPy.
     block_idx_list = torch.arange(0, block_num, dtype=torch.int32)
     block_idx_list = block_idx_list[torch.randperm(block_idx_list.size(0))]  # 随机排列
 
-    # 创建 cmp_block_table 张量
+    # Create the cmp_block_table tensor.
     cmp_block_table = torch.full(
         block_table_shape, -1, dtype=torch.int32, device=actual_seq_len.device
     )
@@ -132,7 +132,7 @@ class MM(torch.nn.Module):
 
 
 def softmax(x, sinks, is_fp16=False, is_new_sink=False):
-    # 使用 torch 的 softmax 实现
+    # Use PyTorch's softmax implementation.
     if is_fp16:
         original_dtype = x.dtype
         x = x.float()
@@ -195,10 +195,10 @@ def kv_cache_concat_bsnd(kv_cache_out, cmp_block_table, actual_seqs):
     block_size = kv_cache_out.shape[1]
     dtype = kv_cache_out.dtype
 
-    # 处理 torch tensor 类型的 kv_cache_actual_seq
+    # Handle kv_cache_actual_seq when it is a torch.Tensor.
     kv_max = (torch.max(actual_seqs).item() + block_size - 1) // block_size * block_size
 
-    # 使用 torch 创建张量，保持在同一设备上
+    # Create the tensor with PyTorch on the same device.
     cmp_kv = torch.zeros([b, kv_max, n2, d], dtype=dtype).to(kv_cache_out.device)
 
     for b_idx in range(b):
@@ -209,7 +209,7 @@ def kv_cache_concat_bsnd(kv_cache_out, cmp_block_table, actual_seqs):
         for _, block_idx in enumerate(block_list):
             if block_idx == -1:
                 break
-            # 使用 torch 的切片操作
+            # Slice with PyTorch.
             start_idx = s_idx * block_size
             end_idx = (s_idx + 1) * block_size
 
