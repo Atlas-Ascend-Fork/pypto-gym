@@ -21,7 +21,7 @@ pytest tests/ops/arctic -v --forked
 # 运行单个算子用例文件
 pytest tests/ops/glm_v4_5/test_glm_gate.py -v
 
-# 指定 NPU 设备
+# Select the NPU device.
 pytest tests/ops/arctic -v --forked --device 0
 ```
 
@@ -44,10 +44,10 @@ Engram Gate 保持仓内 CPU golden、输入生成与方案 A 精度标准，只
 # 仓内实现：五个算子用例与比较器失败路径校准
 python -m pytest ops/pro/deepseek_v4_1/engram_gate/tests -q
 
-# 相同测试与判据，调用 skill 样例的公开入口
+# Run the same tests and checks through the public entry point in the skill example.
 python -m pytest ops/pro/deepseek_v4_1/engram_gate/tests -q --op-entry engram_gate=cannbot-skills/ops/pypto-pro-kernel/examples/algorithms/engram_gate/kernel.py:engram_gate_wrapper
 
-# AttnEpilogue 的公开输出边界测试使用相同候选入口协议
+# AttnEpilogue public output boundary tests use the same candidate entry-point protocol.
 python -m pytest ops/pro/deepseek_v4_1/atten_epilogue/tests -q -k test_token_boundaries --op-entry attn_epilogue=cannbot-skills/ops/pypto-pro-kernel/examples/algorithms/attn_epilogue/kernel.py:attn_epilogue
 ```
 
