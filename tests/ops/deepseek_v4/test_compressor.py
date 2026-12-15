@@ -352,7 +352,7 @@ class Compressor(nn.Module):
 
 
 def compile_model(model):
-    # aclgraph模式npugraph_ex调用
+    # Call npugraph_ex in ACLGraph mode.
     compile_options = {
         "frozen_parameter": True,
         "static_kernel_compile": False,
