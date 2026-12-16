@@ -133,7 +133,7 @@ def generate_forward_data(cfg: ForwardDataConfig) -> ForwardDataResult:
 
 
 # ========================================================
-# 反向 Golden
+# Backward reference implementation.
 # ========================================================
 
 
