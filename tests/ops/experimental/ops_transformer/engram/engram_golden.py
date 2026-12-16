@@ -64,8 +64,9 @@ def _get_device() -> torch.device:
     return _DEVICE
 
 
-# ── device 精度 helper ──────────────────────────────────────────────
-# _v: vector 计算精度（NPU→FP32，CPU→原）；_m: matmul 操作数精度（NPU→BF16，CPU→原）
+# ── Device precision helpers ──
+# _v selects vector precision (FP32 on NPU, original dtype on CPU).
+# _m selects matmul operand precision (BF16 on NPU, original dtype on CPU).
 def _is_npu(t: torch.Tensor) -> bool:
     return t.device.type == "npu"
 
@@ -215,17 +216,17 @@ def engram_backward_golden(
     b, s, m, h = hidden_states.shape
     is_npu = _is_npu(hidden_states)
     out_dt = grad_output.dtype
-    acc_dt = torch.float32 if is_npu else out_dt   # 跨头累加器 / gamma 梯度落点 dtype
+    acc_dt = torch.float32 if is_npu else out_dt   # Dtype for cross-head accumulators and gamma gradients.
     scale = h ** -0.5
 
-    # ---- Step7 逆向: O = g · V ----
+    # ---- Step 7 backward: O = g · V ----
     gof, vf, gf = _v(grad_output, value, gates)
     grad_gates = (gof * vf.unsqueeze(2)).sum(dim=-1, keepdim=True)     # [b, s, m, 1]
     grad_value = (gof * gf.unsqueeze(-1)).sum(dim=2).to(out_dt)        # [b, s, h]
 
-    # ---- Step6 逆向: V = E @ W_v ----
+    # ---- Step 6 backward: V = E @ W_v ----
     grad_emb_from_v, grad_value_proj_weights = linear_backward(grad_value, embeddings, value_proj_weights)
-    grad_embeddings = grad_emb_from_v.to(acc_dt).clone()               # 跨头 FP32 累加器（NPU）
+    grad_embeddings = grad_emb_from_v.to(acc_dt).clone()               # Cross-head FP32 accumulators on NPU.
 
     grad_hidden_states = torch.zeros_like(hidden_states)
     grad_key_proj_weights = torch.zeros_like(key_proj_weights)
@@ -233,7 +234,7 @@ def engram_backward_golden(
     grad_query_gamma = torch.zeros_like(query_gamma, dtype=acc_dt)
 
     for m_i in range(m):
-        # ---- Step5 逆向: signed_sqrt_gate ----
+        # ---- Step 5 backward: signed_sqrt_gate ----
         grad_score_m = signed_sqrt_gate_backward(
             grad_gates[:, :, m_i, :], scores[:, :, m_i], gates[:, :, m_i], clamp_value)
         # ---- Step4/3/2: RMSNorm forward + backward ----
@@ -244,16 +245,16 @@ def engram_backward_golden(
         gsf = grad_score_m.unsqueeze(-1)
         grad_normed_key_m = gsf * scale * normed_query_m
         grad_normed_query_m = gsf * scale * normed_key_m
-        # Step3: query RMSNorm backward（复用 query_rms/query_n）
+        # Step 3: query RMSNorm backward, reusing query_rms and query_n.
         grad_hidden_m, grad_query_gamma_m = _rms_norm_bwd(
             grad_normed_query_m, query_gamma[m_i], query_rms_m, query_n, out_dt)
         grad_hidden_states[:, :, m_i, :] = grad_hidden_m
         grad_query_gamma[m_i] = grad_query_gamma_m
-        # Step2: key RMSNorm backward（复用 key_rms/key_n）
+        # Step 2: key RMSNorm backward, reusing key_rms and key_n.
         grad_key_m, grad_key_gamma_m = _rms_norm_bwd(
             grad_normed_key_m, key_gamma[m_i], key_rms_m, key_n, out_dt)
         grad_key_gamma[m_i] = grad_key_gamma_m
-        # ---- Step1 逆向: K = E @ W_k ----
+        # ---- Step 1 backward: K = E @ W_k ----
         grad_emb_from_k, grad_wk_m = linear_backward(
             grad_key_m, embeddings, key_proj_weights[m_i])
         grad_embeddings += grad_emb_from_k.to(acc_dt)
