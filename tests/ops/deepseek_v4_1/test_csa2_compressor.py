@@ -55,8 +55,8 @@ class GoldenCompressInputsCSA2:
     wkv: Any
     wgate: Any
     weight: Any
-    kv_state: Any          # (bsz, ratio, head_dim) fp32, 就地更新
-    score_state: Any       # (bsz, ratio, head_dim) fp32, -inf 初值
+    kv_state: Any          # (bsz, ratio, head_dim), fp32, updated in place.
+    score_state: Any       # (bsz, ratio, head_dim), fp32, initialized to -inf.
     start_pos: Any         # int
     ratio: Any
     eps: Any = 1e-20
@@ -84,20 +84,20 @@ def golden_compress_csa2(inputs: GoldenCompressInputsCSA2):
     assert ratio in (1, 2), "ratio must be 1 or 2"
 
     if ratio == 1:
-        # 源码: return self.norm(self.wkv(x)) —— bf16 投影(不转 fp32), 无 gate/state,
-        # 每 token 一个 latent, 忽略 start_pos
+        # Source: return self.norm(self.wkv(x)). The projection stays in bf16 and uses neither a gate nor state.
+        # It produces one latent per token and ignores start_pos.
         kv = torch.matmul(x, wkv.transpose(-2, -1))          # bf16 -> bf16
         return rms_norm_golden(kv, eps, weight)
 
     x = x.float()
-    # wkv/wgate 统一 bf16: 与 kernel (wrapper 归一 bf16) 逐位对齐
+    # Use bf16 for wkv and wgate to match the kernel wrapper's bf16 conversion bit for bit.
     wkv = wkv.to(torch.bfloat16).float()
     wgate = wgate.to(torch.bfloat16).float()
     kv = torch.matmul(x, wkv.transpose(-2, -1))       # (bsz, seqlen, d)
     score = torch.matmul(x, wgate.transpose(-2, -1))
 
     if start_pos == 0:
-        # ---- prefill: 池化完整组, 尾部余数存 state ----
+        # ---- Prefill: pool full groups and store trailing tokens in state ----
         should_compress = seqlen >= ratio
         remainder = seqlen % ratio
         cutoff = seqlen - remainder
@@ -108,7 +108,7 @@ def golden_compress_csa2(inputs: GoldenCompressInputsCSA2):
         score = score.unflatten(1, (-1, ratio))
         kv = (kv * score.softmax(dim=2)).sum(dim=2)          # (bsz, n_groups, d)
     else:
-        # ---- decode: 每步 1 个 token, 填槽位, 组满时池化 ----
+        # ---- Decode: write one token per step and pool when the group is full ----
         assert seqlen == 1, "decode branch requires exactly 1 token per step"
         should_compress = (start_pos + 1) % ratio == 0
         slot = start_pos % ratio
@@ -119,7 +119,7 @@ def golden_compress_csa2(inputs: GoldenCompressInputsCSA2):
 
     if not should_compress:
         return None
-    # 源码: return self.norm(kv.to(dtype)) —— 池化结果先落回 bf16 再 RMSNorm (pre-RoPE)
+    # Source: return self.norm(kv.to(dtype)). Cast pooled values to bf16 before pre-RoPE RMSNorm.
     return rms_norm_golden(kv.to(dtype), eps, weight)
 
 
@@ -143,8 +143,8 @@ def gen_inputs_csa2(
         wkv = torch.rand((d, h), dtype=torch.bfloat16, device=device)
         return (x, wkv, None, weight, None, None)
 
-    # 保持 fp32 抽取再量化 bf16: 与统一 bf16 前的测试数据同值 (rand 的 dtype 会改变
-    # 随机流), 使对比只反映 dtype 契约而非数据实现差异
+    # Sample in fp32 before casting to bf16 to retain the original test values. Changing rand's dtype would
+    # change the random stream, obscuring the effect of the dtype contract on the comparison.
     wkv = torch.rand((d, h), dtype=torch.float32, device=device).to(torch.bfloat16)
     wgate = torch.rand((d, h), dtype=torch.float32, device=device).to(torch.bfloat16)
     kv_state = torch.zeros((bsz, ratio, d), dtype=torch.float32, device=device)
@@ -167,9 +167,9 @@ def _assert_tensor(name, got, ref, rtol, atol, max_error_ratio=None):
     if max_error_ratio is None:
         assert_allclose(got_np, ref_np, rtol=rtol, atol=atol)
         return
-    # "紧 rtol + 超阈元素比例阈值"（参考 common_utils/compare.py）:
-    # kernel 与 golden 的 fp32 前像存在累加顺序级差异, 偶发翻转 bf16(latent) 的舍入
-    # 边界 → 个别元素 1-2 ulp 差; 该翻转是逐元素概率事件, 与规模/形状无关.
+    # Use a tight rtol and an outlier ratio limit (see common_utils/compare.py).
+    # The kernel and golden reference accumulate in different orders in fp32. This can put bf16(latent) on
+    # opposite sides of a rounding boundary, causing 1-2 ULP differences per element regardless of tensor size or shape.
     with np.errstate(invalid="ignore"):
         diff_all = np.abs(got_np - ref_np)
     tol = atol + rtol * np.abs(ref_np)
@@ -256,19 +256,19 @@ def golden_compress_csa2_backward(inputs: GoldenCompressInputsCSA2, d_out: torch
     assert ratio >= 1, "ratio must be >= 1"
 
     if ratio == 1:
-        # 前向: out = norm(wkv(x)) —— 投影结果本身即 norm 输入(bf16 路径下为 bf16)
+        # Forward: out = norm(wkv(x)). The projection result is the norm input and stays in bf16 on the bf16 path.
         kv = torch.matmul(x, wkv.transpose(-2, -1))
         dkv, dweight = rms_norm_golden_backward(d_out, kv, weight, eps)
-        # kernel 侧 dkv 在 cube matmul 边界量化 bf16 (Phase C dx 与 D 段 scratch 同点)
+        # The kernel casts dkv to bf16 at the cube matmul boundary for both Phase C dx and Phase D scratch.
         dkv = dkv.to(dtype)
         dx = torch.matmul(dkv, wkv.float())
         dwkv = torch.matmul(dkv.reshape(-1, d).transpose(-2, -1), x.float().reshape(-1, h))
         return dx.to(dtype), dwkv.to(wkv.dtype), None, dweight.to(weight.dtype)
 
     x_fp32 = x.float()
-    # kv/score 重算对齐 kernel gb 段 bf16-MAC 语义: wkv/wgate 统一 bf16 (测试直接生成
-    # bf16 权重, .to(bf16) 为 no-op), x 原生 bf16 (float() 精确); bf16×bf16 乘积在 fp32
-    # 精确, 仅累加顺序与 kernel tile 分组不同 (容差内)
+    # Recompute kv and score using bf16 MAC semantics from the kernel's gb phase. The test generates wkv and wgate
+    # in bf16, so .to(bf16) is a no-op. The input x is also bf16, so float() and fp32 products of bf16 values are
+    # exact. Only the accumulation order differs because of kernel tiling, within tolerance.
     wkv_b = wkv.to(torch.bfloat16).float()
     wgate_b = wgate.to(torch.bfloat16).float()
     kv = torch.matmul(x_fp32, wkv_b.transpose(-2, -1))           # (bsz, seqlen, d)
@@ -278,7 +278,7 @@ def golden_compress_csa2_backward(inputs: GoldenCompressInputsCSA2, d_out: torch
     dscore = torch.zeros_like(score)
 
     if start_pos == 0:
-        # ---- prefill: 完整组可微; 余数 token 无输出 → 梯度 0 ----
+        # ---- Prefill: full groups are differentiable. Trailing tokens have no output and get zero gradients ----
         remainder = seqlen % ratio
         cutoff = seqlen - remainder
         if cutoff > 0:
@@ -297,7 +297,7 @@ def golden_compress_csa2_backward(inputs: GoldenCompressInputsCSA2, d_out: torch
         else:
             dweight = torch.zeros(d, dtype=weight.dtype, device=weight.device)
     else:
-        # ---- decode: latent 由 state 池化, 仅当前 token 写入的槽位可微 ----
+        # ---- Decode: pool state into the latent. Only the slot written by the current token is differentiable ----
         assert seqlen == 1, "decode branch requires exactly 1 token per step"
         slot = start_pos % ratio
         alpha = score_state[:bsz].softmax(dim=1, dtype=torch.float32)   # (bsz, ratio, d)
@@ -309,21 +309,21 @@ def golden_compress_csa2_backward(inputs: GoldenCompressInputsCSA2, d_out: torch
         dkv[:, 0] = d_kv_slot
         dscore[:, 0] = d_sc_slot
 
-    # ---- 反向 cube matmul 操作数量化约定 (对齐 kernel bf16-MAC 形态) ----
-    # kernel 的 dx / dwkv / dwgate cube matmul 要求 A/B 同 dtype (bf16), fp32 累加:
-    #   dx 段: bf16(d_kv) @ bf16(wkv) + bf16(d_sc) @ bf16(wgate) (单次最终舍入)
-    #   dw 段: bf16(d_kv)/bf16(d_sc) @ x(原生 bf16, 值精确) fp32 累加
-    #   gb 段: kv/score 重算用单次量化 bf16 权值 (见函数头部, 同一口径)
-    # golden 在相同量化点镜像: 操作数先量化 bf16 再以 fp32 精确矩阵乘 (乘积精确 +
-    # fp32 累加, 仅累加顺序与 kernel tile 分组不同)。wkv/wgate 的量化值与 kernel
-    # wrapper 的 wkv.to(bf16) 逐位一致 (同一 torch 调用), 对比仍能捕获 kernel 的
-    # 结构/逻辑错误; 度量的是 "kernel 是否正确实现既定 bf16 语义", 不惩罚声明为
-    # 语义的操作数量化。ratio==1 分支天然已对齐 (dkv 由 rms_norm_golden_backward
-    # 直接返回 bf16, wkv 原生 bf16, x.float() 为精确值)。
+    # ---- Backward cube matmul operand conversion, matching the kernel's bf16 MAC semantics ----
+    # The kernel's dx, dwkv, and dwgate cube matmuls take bf16 A and B operands and accumulate in fp32:
+    #   dx phase: bf16(d_kv) @ bf16(wkv) + bf16(d_sc) @ bf16(wgate), with one final rounding.
+    #   dw phase: bf16(d_kv) or bf16(d_sc) @ x, where x is already bf16. Accumulate in fp32.
+    #   gb phase: recompute kv and score using the same once-rounded bf16 weights described above.
+    # The reference casts operands to bf16 at the same points, then multiplies and accumulates in fp32.
+    # The products are exact and the accumulation order can vary with kernel tiling. The rounded weights
+    # match the kernel wrapper's wkv.to(bf16) bit for bit because both use the same PyTorch conversion.
+    # This comparison catches structural and logical errors against the kernel's specified bf16
+    # operand semantics. The ratio == 1 path already matches because rms_norm_golden_backward returns
+    # bf16 dkv directly, wkv is already bf16, and x.float() is exact.
     dkv_b = dkv.to(dtype).float()
     dscore_b = dscore.to(dtype).float()
     dx = torch.matmul(dkv_b, wkv_b) + torch.matmul(dscore_b, wgate_b)
-    # dwkv/dwgate 需对 batch 与 seq 同时求和 → 先展平 (batch*seq, ·)
+    # Flatten the batch and sequence axes to (batch * seq, ·) before reducing them for dwkv and dwgate.
     dwkv = torch.matmul(dkv_b.reshape(-1, d).transpose(-2, -1), x_fp32.reshape(-1, h))
     dwgate = torch.matmul(dscore_b.reshape(-1, d).transpose(-2, -1), x_fp32.reshape(-1, h))
     return (dx.to(dtype), dwkv.to(wkv.dtype), dwgate.to(wgate.dtype), dweight.to(weight.dtype))
@@ -382,15 +382,18 @@ def _assert_bwd_all(dx, gdx, dwkv, gdwkv, dwgate, gdwgate, dweight, gdweight,
         atol_dx = 1e-4
     _assert_bwd("dx", dx, gdx, rtol=0.0078125, atol=atol_dx, max_error_ratio=1e-3)
     if gdwgate is None:
-        # ratio1: dwkv 为 bf16 输出 → bf16 基线 (实测 flat 通过, 128K worst_ratio 0.98)
+        # Ratio 1 returns bf16 dwkv, so use the bf16 baseline. The flat comparison passed with a worst ratio
+        # of 0.98 at 128K.
         _assert_bwd("dwkv", dwkv, gdwkv, rtol=0.0078125, atol=1e-4)
     else:
-        # ratio2: dwkv/dwgate 对外 dtype 随 wkv/wgate 变成 bf16 (输出分辨率 1 ulp =
-        # 0.78125%), 故 rtol 必须取 bf16 ulp —— 合法的 1-ulp 差会超原 fp32 口径 0.005
-        # (decode 实测 max_abs 0.03125 / rel 0.0056)。atol 沿袭原 n_tok 档 (累加顺序差)。
+        # Ratio 2 returns dwkv and dwgate in the same bf16 dtype as wkv and wgate. A valid one-ULP
+        # difference of 0.78125% can exceed the old fp32 rtol of 0.005, so use the bf16 ULP as rtol.
+        # Decode measured max_abs 0.03125 and relative error 0.0056. Keep the existing n_tok atol tiers to
+        # account for accumulation order.
         _assert_bwd("dwkv", dwkv, gdwkv, rtol=0.0078125, atol=atol)
         _assert_bwd("dwgate", dwgate, gdwgate, rtol=0.0078125, atol=atol)
-    # dweight = Σ dy·x·rms, x=bf16(pooled latent): 量化边界翻转随 token 数累积
+    # For dweight = Σ dy·x·rms with x = bf16(pooled latent), differences at rounding boundaries accumulate
+    # as the token count grows.
     _assert_bwd("dweight", dweight, gdweight, rtol=0.005, atol=atol_dw)
 
 
@@ -401,7 +404,7 @@ def _run_entry_case(ra, bsz, seq, h, d, start_pos=0, use_module=True, atol_dx=No
         bsz, seq, h, d, ra, device)
     sp = torch.tensor([start_pos], dtype=torch.int32, device=device)
 
-    # golden 用独立 state 副本, 避免被 kernel 原地更新污染
+    # Give the golden reference separate copies of the state so the kernel's in-place updates cannot affect them.
     g_kv = kv_state.clone() if kv_state is not None else None
     g_sc = score_state.clone() if score_state is not None else None
 
@@ -420,7 +423,7 @@ def _run_entry_case(ra, bsz, seq, h, d, start_pos=0, use_module=True, atol_dx=No
     logger.info("=== entry ratio=%s bsz=%s seq=%s d=%s start_pos=%s ===",
                 ra, bsz, seq, d, start_pos)
 
-    # ---- 前向 vs golden (golden 前向同时推进其 state 副本) ----
+    # ---- Compare forward outputs with the golden reference, which also advances its own state ----
     g_inputs = _make_inputs(
         x.detach(), wkv.detach(),
         wgate.detach() if wgate is not None else None, weight.detach(),
@@ -430,7 +433,7 @@ def _run_entry_case(ra, bsz, seq, h, d, start_pos=0, use_module=True, atol_dx=No
         _assert_tensor("out", out.detach(), ref_out, rtol=RTOL, atol=ATOL,
                        max_error_ratio=OUT_ERR_RATIO)
 
-    # ---- 反向 vs golden ----
+    # ---- Compare backward outputs with the golden reference ----
     grad_out = torch.randn(out.shape, dtype=torch.bfloat16, device=device)
     out.backward(grad_out)
     torch.npu.synchronize()
