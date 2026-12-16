@@ -100,9 +100,9 @@ def run_engram_cascade_case(b, s, m_h=4, h=1280, de=512):
     clamp_value, eps = 1e-6, 1e-6
 
     hidden, emb, kpw, vpw, kg, qg, grad_output = _make_case(device, b, s, m_h, h, de)
-    leaves = (hidden, emb, kpw, vpw, kg, qg)  # 顺序与 GRAD_NAMES 一一对应
+    leaves = (hidden, emb, kpw, vpw, kg, qg)  # Match the order in GRAD_NAMES.
 
-    # npu: EngramFunc forward → autograd backward (被测级联, 自动微分)
+    # Run EngramFunc forward and autograd backward on the NPU to exercise the full chain.
     npu_leaves = [t.clone().requires_grad_(True) for t in leaves]
     npu_value_out = engram_autograd(*npu_leaves)[0]
     npu_value_out.backward(grad_output.to(npu_value_out.dtype))
@@ -114,7 +114,8 @@ def run_engram_cascade_case(b, s, m_h=4, h=1280, de=512):
     bm_value_out.backward(grad_output.to(bm_value_out.dtype))
     bm_grads = [t.grad for t in bm_leaves]
 
-    # golden: forward_with_cache + autograd backward (CPU FP32; 输入数值=同一份 BF16 升 FP32 表示)
+    # Reference: run forward_with_cache and autograd backward on the CPU in FP32.
+    # Use the same BF16 input values promoted to FP32.
     g_leaves = [t.detach().cpu().to(torch.float32).requires_grad_(True) for t in leaves]
     g_value_out, _ = engram_forward_with_cache(*g_leaves, clamp_value, eps)
     g_value_out.backward(grad_output.detach().cpu().to(torch.float32))
