@@ -32,9 +32,9 @@ import sys
 from dataclasses import dataclass
 
 _test_dir = os.path.dirname(os.path.abspath(__file__))
-if _test_dir not in sys.path:      # 让 gdr_fwd_golden 可直接 import
+if _test_dir not in sys.path:      # Make gdr_fwd_golden directly importable.
     sys.path.insert(0, _test_dir)
-# 让 gdr_fwd 包（ops/pypto_tensor/qwen3_5/gdr_fwd/）可 import
+# Make the gdr_fwd package (ops/pypto_tensor/qwen3_5/gdr_fwd/) importable.
 _repo_root = _test_dir
 for _ in range(5):
     if os.path.isdir(os.path.join(_repo_root, "ops", "pypto_tensor", "qwen3_5")):
@@ -59,12 +59,13 @@ from gdr_fwd.gdr_fwd_impl import chunk_gated_delta_rule_wrapper
 # ─────────────────────────────────────────────────────────────────────────────
 # 判据门限
 # ─────────────────────────────────────────────────────────────────────────────
-# 主判据：kernel vs golden(emulate_bf16=True)。atol/rtol 做**逐元素**把关；
-# l2_rel 门限做**整体**把关，二者必须同时满足。
-MAIN_ATOL_O, MAIN_RTOL_O = 2e-3, 2e-3          # o：bf16 输出，1 ulp ≈ 4e-3·|x|
-MAIN_ATOL_S, MAIN_RTOL_S = 5e-3, 5e-3          # final_state：fp32，跨 chunk 累加量级更大
+# Compare the kernel with golden(emulate_bf16=True). The result must pass the elementwise atol/rtol
+# check and the overall l2_rel threshold.
+MAIN_ATOL_O, MAIN_RTOL_O = 2e-3, 2e-3          # o: bf16 output, where 1 ULP ≈ 4e-3·|x|.
+MAIN_ATOL_S, MAIN_RTOL_S = 5e-3, 5e-3          # final_state: fp32, with larger accumulated error across chunks.
 MAIN_L2_GATE = 3e-3
-LONG_L2_GATE = 6e-3    # 长序列（256+ chunks）状态递推累积舍入误差，门限适当放宽
+# Relax the thresholds for sequences of 256+ chunks because recurrent state rounding errors accumulate.
+LONG_L2_GATE = 6e-3
 
 
 @dataclass
@@ -100,7 +101,7 @@ def _stats(a, b):
 
 
 # =============================================================================
-# 输入构造 —— 约束来自 SPEC §3.1（dtype）与 §5（值域）
+# Construct inputs following SPEC §3.1 for dtypes and §5 for value ranges.
 # =============================================================================
 
 def _make_case(shape: CaseShape):
