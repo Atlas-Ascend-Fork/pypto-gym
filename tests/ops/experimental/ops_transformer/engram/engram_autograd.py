@@ -17,7 +17,7 @@ torch.autograd.Function, 使调用方只需 forward + loss + backward() 即可�
 import os
 import sys
 
-# ── sys.path: tests 同目录 + repo root/src (kernel impl) ──
+# ── sys.path: directory containing these tests and <repo root>/src for the kernel implementation ──
 _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
@@ -80,7 +80,8 @@ class EngramFunc(torch.autograd.Function):
 
     @staticmethod
     def backward(ctx, grad_value_out, grad_score_back, grad_key_back, grad_value_back, grad_gate_back):
-        # score_back/key_back/value_back/gate_back 是中间激活, loss 不对其求导, 梯度为 None.
+        # score_back, key_back, value_back, and gate_back are intermediate activations.
+        # The loss has no gradients for these outputs.
         if grad_value_out is None:
             return (None,) * 6
 
@@ -91,8 +92,8 @@ class EngramFunc(torch.autograd.Function):
             key_back, value_back, gate_back, score_back,
         ) = ctx.saved_tensors
 
-        # wrapper 尾参顺序: score, gate, key, value (与 engram_backward_golden 一致).
-        # forward 已输出 BF16 的 key_back/value_back, 无需额外 cast.
+        # The wrapper's last arguments are score, gate, key, and value, as in engram_backward_golden.
+        # The forward pass already returns key_back and value_back in BF16.
         d_hidden, d_embeddings, d_key_w, d_value_w, d_key_gamma, d_query_gamma = engram_backward_wrapper(
             grad_value_out.contiguous(), hidden_states, embeddings,
             key_proj_weights, value_proj_weights, key_gamma, query_gamma,
