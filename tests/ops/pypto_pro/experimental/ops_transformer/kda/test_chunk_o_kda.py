@@ -69,7 +69,7 @@ def _run_case(T, cu_seqlens, label, device, rtol=5e-3, atol=5e-3):
     g_bntd = st.g_cs.permute(0, 2, 1, 3).contiguous().to(device)
     o_npu = torch.empty(1, T, HV, V_DIM, device=DEVICE, dtype=torch.float16)
 
-    # gate_kkt 先算 aqk（共享 ki_a），chunk_o 只读 ws_aqk
+    # gate_kkt computes aqk first using the shared ki_a. chunk_o only reads ws_aqk.
     L_tril = make_tril_mask(C, device)
     mask_strict = make_tril_mask(C, device, diagonal=-1)
     mask_incl = make_tril_mask(C, device, diagonal=0)
