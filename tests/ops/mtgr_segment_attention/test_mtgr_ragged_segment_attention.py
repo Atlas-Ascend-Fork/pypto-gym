@@ -164,13 +164,13 @@ def mtgr_ragged_segment_attention_golden(
             continue
         seg_lens_b = seg_lens[b]
 
-        # ── 1. 构建本 batch 的完整 mask [seq_len, seq_len] ──
+        # ── 1. Build the full mask [seq_len, seq_len] for this batch item ──
         mask_np = _build_combined_mask_for_batch(
             seg_lens_b.tolist(), rules_list, mask0_np, mask1_np,
         )
         mask_t = torch.from_numpy(mask_np)  # 0=visible, 1=blocked
 
-        # ── 2. 逐 head 做标准 attention ──
+        # ── 2. Run standard attention for each head ──
         for h in range(num_heads):
             h_off = h * head_dim
             q_h = q_cpu[q_start:q_end, h_off:h_off + head_dim]  # [S, D]
@@ -178,13 +178,13 @@ def mtgr_ragged_segment_attention_golden(
             v_h = v_cpu[k_start:k_end, h_off:h_off + head_dim]
 
             scores = torch.matmul(q_h, k_h.transpose(-1, -2)) * scale
-            # 应用 mask：blocked 位置减去大数 → softmax 后趋近 0
+            # Subtract a large number at masked positions so their softmax probabilities approach zero.
             scores = scores - mask_t * 40000.0
 
-            # online softmax 数值路径：先 max-shift，exp 后做 bf16 round，再归一化
+            # Online softmax: subtract the maximum, exponentiate, round to bf16, then normalize.
             m = scores.max(dim=-1, keepdim=True)[0]
             exp_s = torch.exp(scores - m)
-            # bf16 round 在未归一化的 exp 上（匹配 kernel 逐 tile 的 pij_bf16）
+            # Round the unnormalized exponentials to bf16 to match the kernel's per-tile pij_bf16.
             exp_bf16 = exp_s.to(torch.bfloat16).to(torch.float32)
             l = exp_bf16.sum(dim=-1, keepdim=True)
             p_bf16 = exp_bf16 / l
