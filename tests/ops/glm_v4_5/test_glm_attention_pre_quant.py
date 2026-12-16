@@ -452,7 +452,7 @@ def quant_attention_pre_kernel(
     quant_bias_2d = pypto.reshape(quant_bias, [1, total_head_size], inplace=True)
     deq_scale_2d = pypto.reshape(deq_scale, [1, total_head_size], inplace=True)
 
-    # 5. 实现kernel逻辑，循环展开BS动态轴
+    # 5. Implement the kernel by iterating over the dynamic BS axis.
     for bs_idx in pypto.loop(cfg["bs_loop"], name="LOOP_ATT_PRE_L0", idx_name="bs_idx"):
         _process_bs_tile(
             x, residual_input, x_gamma_2d, x_bias_2d, x_scale_2d, x_offset_2d,
