@@ -31,7 +31,7 @@ import torch_npu
 try:
     import pytest
     _HAS_PYTEST = True
-except ImportError:  # pragma: no cover - direct跑时无需 pytest
+except ImportError:  # pragma: no cover - direct invocation does not require pytest
     pytest = None
     _HAS_PYTEST = False
 
