@@ -7,9 +7,9 @@
 # INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY OR FITNESS FOR A PARTICULAR PURPOSE.
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
-# pro 范式 aclnn_bridge_common 公共层: header-only INTERFACE 目标 + 算子桥构建辅助函数.
-# 由根 CMakeLists 在 ENABLE_TESTS 时逐级 add_subdirectory 引入;
-# torch 依赖由 cmake/config.cmake 在根作用域统一查找, 此处直接复用其变量与 imported target.
+# Shared Pro ACLNN bridge support: a header-only INTERFACE target and helpers for building operator bridges.
+# The root CMakeLists brings this directory in through add_subdirectory when ENABLE_TESTS is set.
+# Reuse the Torch variables and imported target found at the root scope by cmake/config.cmake.
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter Development)
 add_library(aclnn_bridge_common INTERFACE)
@@ -27,8 +27,8 @@ target_link_libraries(aclnn_bridge_common
                 dl
 )
 
-# 按命名约定创建算子 aclnn 桥: 源文件/目标/产物/模块名统一为 aclnn_bridge_<op>.
-# 在算子 tests/aclnn_bridge/CMakeLists.txt 内调用(CMAKE_CURRENT_SOURCE_DIR 即该目录).
+# Create an operator ACLNN bridge with aclnn_bridge_<op> as the source basename, target, artifact, and module name.
+# Call from the operator's tests/aclnn_bridge/CMakeLists.txt, with that directory as CMAKE_CURRENT_SOURCE_DIR.
 function(gym_add_aclnn_bridge op_name)
     set(_bridge_target "aclnn_bridge_${op_name}")
     set(_bridge_source "${CMAKE_CURRENT_SOURCE_DIR}/aclnn_bridge_${op_name}.cpp")
