@@ -11,7 +11,7 @@
 
 #
 # PyPTO gmm_mxfp8 golden reference (pure torch).
-# 类型 `TransposeConfig` / `GroupedMatmulInputs` 见 gmm_mxfp8_impl.py。
+# See gmm_mxfp8_impl.py for the TransposeConfig and GroupedMatmulInputs types.
 
 import math
 from dataclasses import dataclass
