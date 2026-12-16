@@ -243,7 +243,7 @@ def _compute_q_path(inputs, t, h, q_lora_rank, q_head_dim, qk_nope_head_dim, kv_
             x1_dtype=torch.float8_e4m3fn, x2_dtype=torch.float8_e4m3fn, output_dtype=torch.float32, \
         pertoken_scale_dtype=torch.float8_e8m0fnu, scale_dtype=torch.float8_e8m0fnu, group_sizes=[1, 1, 32])
     else:
-        # matmul use float32 for arm, arm平台matmul在bfloat16数据类型下表现与x86平台不一致，通过升精度保证正确性
+        # Use float32 matmul on Arm because bfloat16 matmul behaves differently on Arm and x86.
         q_a_proj = torch.matmul(x.to(torch.float32), w_dq.to(torch.float32))  # [t, q_lora_rank]
 
     q_a_layernorm = rms_norm(q_a_proj, gamma_cq)
@@ -266,7 +266,7 @@ def _compute_q_path(inputs, t, h, q_lora_rank, q_head_dim, qk_nope_head_dim, kv_
     q_nope = q_reshape[:, :, 0:qk_nope_head_dim]  # [t, n, qk_nope_head_dim]
     q_nope_t = q_nope.permute(1, 0, 2)  # [n, t, qk_nope_head_dim]
     # shape is: [n, t, qk_nope_head_dim] @ [n, qk_nope_head_dim, kv_lora_rank] -> [n, t, kv_lora_rank]
-    # matmul use float32 for arm, arm平台matmul在bfloat16数据类型下表现与x86平台不一致，通过升精度保证正确性
+    # Use float32 matmul on Arm because bfloat16 matmul behaves differently on Arm and x86.
     q_nope_new = torch.matmul(q_nope_t.to(torch.float32), w_uk.to(torch.float32))
     q_nope_new = q_nope_new.to(dtype)
     q_nope_new_t = q_nope_new.permute(1, 0, 2)  # [t, n, kv_lora_rank]
@@ -298,7 +298,7 @@ def _compute_kv_rope_cache_path(inputs, t, h, kv_lora_rank, qk_rope_head_dim, qk
             x2_dtype=torch.float8_e4m3fn, output_dtype=torch.float32, \
         pertoken_scale_dtype=torch.float8_e8m0fnu, scale_dtype=torch.float8_e8m0fnu, group_sizes=[1, 1, 32])
     else:
-        # matmul use float32 for arm, arm平台matmul在bfloat16数据类型下表现与x86平台不一致，通过升精度保证正确性
+        # Use float32 matmul on Arm because bfloat16 matmul behaves differently on Arm and x86.
         kv_a_proj = torch.matmul(x.to(torch.float32),
                                  w_dkvkr.to(torch.float32))  # [b * s, kv_lora_rank + qk_rope_head_dim]
 
