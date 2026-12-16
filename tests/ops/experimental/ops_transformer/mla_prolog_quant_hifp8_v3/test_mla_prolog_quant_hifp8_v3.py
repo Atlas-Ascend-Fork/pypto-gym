@@ -244,7 +244,7 @@ def _compute_kv_and_cache(inputs: _ComputeKvAndCacheInputs):
             x1_dtype=torch_npu.hifloat8,
             x2_dtype=torch_npu.hifloat8, output_dtype=torch_npu.float32)
     else:
-        # matmul use float32 for arm, arm平台matmul在bfloat16数据类型下表现与x86平台不一致，通过升精度保证正确性
+        # Use float32 matmul on Arm because bfloat16 matmul behaves differently on Arm and x86.
         kv_a_proj = torch.matmul(inputs.x_2d.to(torch.float32),
                                  inputs.w_dkvkr.to(torch.float32))  # [b * s, kv_lora_rank + qk_rope_head_dim]
 
