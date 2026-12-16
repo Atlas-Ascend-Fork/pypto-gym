@@ -61,7 +61,7 @@ from ops.pypto_pro.experimental.ops_transformer.engram.engram_backward_impl impo
 logging.basicConfig(level=logging.INFO, format="%(message)s")
 log = logging.getLogger(__name__)
 
-# CPU golden 基准：FP64（torch 高层归约 + NPU 分支 kernel-style 归约拓扑）
+# FP64 CPU reference using high-level PyTorch reductions and the NPU branch's kernel-style reduction topology.
 _GOLDEN_TORCH_DTYPE = torch.float64
 _GOLDEN_FN = engram_backward_golden
 log.info(f"[golden] dtype=fp64 fn={_GOLDEN_FN.__name__}")
