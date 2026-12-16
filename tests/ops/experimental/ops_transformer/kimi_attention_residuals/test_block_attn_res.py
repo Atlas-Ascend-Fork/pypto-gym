@@ -158,18 +158,18 @@ def compare(npu_data, bm_data, golden_data, name=""):
 
 
 # ---------------------------------------------------------------------------
-# Forward & Backward 参考实现
+# Forward and backward reference implementations.
 # ---------------------------------------------------------------------------
 #
 # 架构说明：
-#   - block_attn_res_forward_reference：唯一正向参考实现
-#     - CPU golden 调它（fp64 升精度）
-#     - NPU benchmark 调它（保持 bf16/fp16）
-#     - backward_reference 内部通过 autograd 重算（不读外部 cache）
-#   - block_attn_res_backward_reference：唯一反向参考实现
-#     - 内部调用 forward_reference + autograd 自动微分
-#     - rms_cache/alpha_cache 参数均忽略
-#   - NPU kernel 链的 cache 由真实 forward kernel 产出，不经参考实现
+#   - block_attn_res_forward_reference is the sole forward reference.
+#     - The CPU reference promotes inputs to fp64 before calling it.
+#     - The NPU benchmark calls it in bf16 or fp16.
+#     - The backward reference recomputes it through autograd without reading an external cache.
+#   - block_attn_res_backward_reference is the sole backward reference.
+#     - It calls the forward reference and differentiates it with autograd.
+#     - It ignores rms_cache and alpha_cache.
+#   - The NPU kernel chain uses the cache produced by the actual forward kernel.
 
 
 def block_attn_res_forward_reference(
@@ -232,7 +232,7 @@ def block_attn_res_backward_reference(
     _device = grad_h.device
     dtype = grad_h.dtype
 
-    # 正向输入副本（requires_grad=True 使 autograd 可追踪）
+    # Copy the forward inputs with requires_grad=True so autograd can track them.
     fw_blocks = [b.clone().requires_grad_(True) for b in blocks]
     fw_partial_block = partial_block.clone().requires_grad_(True)
     fw_proj_weight = proj_weight.clone().requires_grad_(True)
@@ -247,7 +247,7 @@ def block_attn_res_backward_reference(
         rmsnorm_eps=rmsnorm_eps,
         enable_rmsnorm=enable_rmsnorm,
     )
-    h_value = h.detach().to(dtype)  # 保存正向输出，autograd.grad 后释放图
+    h_value = h.detach().to(dtype)  # Save the forward output and release the graph after autograd.grad.
     rms_value = rms.detach()
     alpha_value = alpha.detach()
 
@@ -287,7 +287,7 @@ def _make_inputs(b, t, n, d, dtype, seed=42):
     partial_block = torch.randn(b, t, d, dtype=dtype)
     grad_h = torch.randn(b, t, d, dtype=dtype)
 
-    # proj_weight 使用较小数值避免 softmax 过度不均匀
+    # Use small proj_weight values to avoid an overly concentrated softmax.
     proj_weight = torch.randn(d, dtype=dtype) / math.sqrt(d * 4)
     rmsnorm_gamma = torch.ones(d, dtype=dtype)
 
@@ -335,13 +335,13 @@ def run_cascade_test(
     dtype = torch.bfloat16 if dtype_str == "bf16" else torch.float16
     _l = n + 1 if has_partial_block else n
 
-    # -- 在 CPU 上生成输入 --
+    # -- Generate input on the CPU --
     blocks, partial_block, proj_weight, rmsnorm_gamma, grad_h = _make_inputs(b, t, n, d, dtype)
     if not has_partial_block:
         partial_block = None
 
     # ----------------------------------------
-    # Step 1: CPU golden 正向 + 反向 (autograd, 正向 h 一并返回)
+    # Step 1: Run the CPU reference forward and backward with autograd, also returning h.
     # ----------------------------------------
     partial_for_ref = partial_block if partial_block is not None else torch.zeros(b, t, d)
     cpu_h, cpu_rms, cpu_alpha, cpu_grad_blocks, cpu_grad_partial, cpu_grad_proj, cpu_grad_gamma = (
@@ -357,7 +357,7 @@ def run_cascade_test(
     )
 
     # ----------------------------------------
-    # Step 2: 转移到 NPU
+    # Step 2: Transfer inputs to the NPU.
     # ----------------------------------------
     blocks_npu = [block.to(npu_device) for block in blocks]
     partial_blk_npu = partial_block.to(npu_device) if partial_block is not None else None
@@ -366,7 +366,7 @@ def run_cascade_test(
     grad_h_npu = grad_h.to(npu_device)
 
     # ----------------------------------------
-    # Step 3: NPU benchmark 正向 + 反向 (autograd, h 一并返回)
+    # Step 3: Benchmark the forward and backward passes on the NPU with autograd, also returning h.
     # ----------------------------------------
     partial_for_bm = (
         partial_blk_npu if partial_blk_npu is not None else torch.zeros(b, t, d, dtype=dtype, device=npu_device)
@@ -384,7 +384,7 @@ def run_cascade_test(
     )
 
     # ----------------------------------------
-    # Step 4: NPU kernel 级联 — 正向产出 cache -> 反向消费 cache
+    # Step 4: Run the NPU forward kernel and feed its cache to the backward kernel.
     # ----------------------------------------
     fwd_out = ai_infra_block_attn_res(
         blocks_npu,
@@ -412,19 +412,19 @@ def run_cascade_test(
         scale=scale,
         enable_rmsnorm=enable_rmsnorm,
     )
-    # 解包 kernel 梯度: (grad_blocks, grad_partial, grad_proj, grad_gamma?)
+    # Unpack kernel gradients: (grad_blocks, grad_partial, grad_proj, grad_gamma?).
     npu_grad_blocks = npu_grad[0]
     npu_grad_partial = npu_grad[1]
     npu_grad_proj = npu_grad[2]
     npu_grad_gamma = npu_grad[3] if (enable_rmsnorm and len(npu_grad) > 3) else None
 
-    # 释放 NPU 数据
+    # Release NPU data.
     del blocks_npu, partial_blk_npu, proj_weight_npu, rmsnorm_gamma_npu, grad_h_npu
     torch.npu.empty_cache()
     gc.collect()
 
     # ========================================
-    # Step 5: 精度对比（统一转为 fp32 在 CPU 上比较）
+    # Step 5: Convert outputs to fp32 and compare them on the CPU.
     # ========================================
 
     # -- 5.1 forward output --
@@ -489,7 +489,7 @@ def run_cascade_test(
 
 
 # ---------------------------------------------------------------------------
-# pytest 测试用例
+# Pytest cases.
 # ---------------------------------------------------------------------------
 
 @pytest.mark.soc("950", "910")
