@@ -7,5 +7,6 @@
 # INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY OR FITNESS FOR A PARTICULAR PURPOSE.
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
-# pro 范式测试侧 C++ 目标; 新增目标(如 aclnn 之外的桥/工具)时在此 add_subdirectory.
+# C++ test targets for the Pro backend.
+# Use add_subdirectory here for new targets, such as tools or other bridges.
 add_subdirectory(aclnn_bridge_common)
