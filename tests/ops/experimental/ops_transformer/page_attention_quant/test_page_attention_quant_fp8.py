@@ -109,29 +109,29 @@ def gen_block_table(actual_seq_len, block_size, block_table_shape):
     block_num_per_batch = []
     block_num = 0
 
-    # 处理 torch tensor 类型的 actual_seq_len
+    # Handle actual_seq_len when it is a torch.Tensor.
     if isinstance(actual_seq_len, torch.Tensor):
-        # 如果 tensor 在 GPU/NPU 上，先移动到 CPU
+        # Move the tensor to the CPU first if it is on a GPU or NPU.
         if actual_seq_len.device.type != 'cpu':
             actual_seq_len_cpu = actual_seq_len.cpu()
         else:
             actual_seq_len_cpu = actual_seq_len
 
-        # 转换为 numpy 数组进行处理，或者直接使用 torch 操作
+        # Convert to a NumPy array or use PyTorch operations directly.
         for actual_seq in actual_seq_len_cpu:
             block_num_per_batch.append(math.ceil(actual_seq.item() / block_size))
             block_num += math.ceil(actual_seq.item() / block_size)
     else:
-        # 保持对 list 的兼容
+        # Keep support for list inputs.
         for actual_seq in actual_seq_len:
             block_num_per_batch.append(math.ceil(actual_seq / block_size))
             block_num += math.ceil(actual_seq / block_size)
 
-    # 使用 torch 替换 numpy
+    # Use PyTorch in place of NumPy.
     block_idx_list = torch.arange(0, block_num, dtype=torch.int32)
     block_idx_list = block_idx_list[torch.randperm(block_idx_list.size(0))]
 
-    # 创建 block_table 张量
+    # Create the block_table tensor.
     block_table = torch.full(block_table_shape, -1, dtype=torch.int32)
     block_idx = 0
     block_table_batch_idx = 0
@@ -153,7 +153,7 @@ def kv_cache_concat_bsnd(kr_cache_out, kv_cache_out, k_scale, block_table, atten
     dtype = kr_cache_out.dtype
     scale_dtype = k_scale.dtype
 
-    # 处理 torch tensor 类型的 kv_cache_actual_seq
+    # Handle kv_cache_actual_seq when it is a torch.Tensor.
     if isinstance(kv_cache_actual_seq, torch.Tensor):
         if kv_cache_actual_seq.device.type != 'cpu':
             kv_cache_actual_seq_cpu = kv_cache_actual_seq.cpu()
@@ -163,7 +163,7 @@ def kv_cache_concat_bsnd(kr_cache_out, kv_cache_out, k_scale, block_table, atten
     else:
         kv_max = (max(kv_cache_actual_seq) + block_size - 1) // block_size * block_size
 
-    # 使用 torch 创建张量，保持在同一设备上
+    # Create the tensor with PyTorch on the same device.
     device = kr_cache_out.device
     k_cache = torch.zeros([b, kv_max, nkv, kv_lora_rank], dtype=dtype, device=device)
     k_sclae_cache = torch.zeros([b, kv_max, nkv, 1], dtype=scale_dtype, device=device)
@@ -179,7 +179,7 @@ def kv_cache_concat_bsnd(kr_cache_out, kv_cache_out, k_scale, block_table, atten
         for _, block_idx in enumerate(block_list):
             if block_idx == -1:
                 break
-            # 使用 torch 的切片操作
+            # Slice with PyTorch.
             start_idx = s_idx * block_size
             end_idx = (s_idx + 1) * block_size
 
@@ -199,19 +199,19 @@ def get_special_array(m, n):
     q_shape = [m, n]
 
     # 生成递增的行值
-    base = np.arange(1, m + 1)  # 生成 [1, 2, ..., m]
+    base = np.arange(1, m + 1)  # Generate [1, 2, ..., m].
 
-    # 将 base 扩展到二维形状 [m, n]
-    q = base[:, np.newaxis]  # 增加一个新维度，形状变为 [m, 1]
-    q = np.broadcast_to(q, q_shape)  # 广播到目标形状 [m, n]
+    # Expand base to the two-dimensional shape [m, n].
+    q = base[:, np.newaxis]  # Add a new dimension to obtain shape [m, 1].
+    q = np.broadcast_to(q, q_shape)  # Broadcast to the target shape [m, n].
 
-    # 转换为 float16 类型
+    # Convert to float16.
     q = q.astype(np.float16)
     return q
 
 
 def softmax(x, is_fp16=False):
-    # 使用 torch 的 softmax 实现
+    # Use PyTorch's softmax implementation.
     if is_fp16:
         original_dtype = x.dtype
         x = x.float()
@@ -236,7 +236,7 @@ def quant_fp8e4m3_per_token(x: torch.Tensor):
     y_fp32 = y_fp32.view(x.shape)
     y_fp8e4m3 = y_fp32.to(torch.float8_e4m3fn)
     scale_dequant = 1.0 / scale_quant
-    # shape是(b, s, n, d) fp8e4m3, (b, s, n, 1) fp32
+    # Shapes: (b, s, n, d) in fp8e4m3 and (b, s, n, 1) in fp32.
     return y_fp8e4m3, scale_dequant
 
 
@@ -249,7 +249,7 @@ def quant_fp8e4m3_per_token_key(x: torch.Tensor):
     y_fp32 = y_fp32.view(x.shape)
     y_fp8e4m3 = y_fp32.to(torch.float8_e4m3fn)
     scale_dequant = 1.0 / scale_quant
-    # shape是(b, s, n, d) fp8e4m3, (b, s, n, 1) fp32
+    # Shapes: (b, s, n, d) in fp8e4m3 and (b, s, n, 1) in fp32.
     return y_fp8e4m3, scale_dequant
 
 
@@ -262,7 +262,7 @@ def quant_fp8e4m3_per_channel_value(x: torch.Tensor):
     y_fp32 = y_fp32.view(x.shape)
     y_fp8e4m3 = y_fp32.to(torch.float8_e4m3fn)
     scale_dequant = 1.0 / scale_quant
-    # shape是(b, s, n, d) fp8e4m3, (b, 1, n, d) fp32
+    # Shapes: (b, s, n, d) in fp8e4m3 and (b, 1, n, d) in fp32.
     return y_fp8e4m3, scale_dequant
 
 
@@ -275,10 +275,10 @@ def fp8_bsnd_to_pa_format(tensor_bsnd, block_table, actual_seq, block_size, devi
     num_blocks_per_batch = s // block_size
     total_blocks = num_blocks_per_batch * b
 
-    # 2. 初始化 PA 张量（核心：shape [total_blocks, 128, n, d]，全 0 填充）
+    # 2. Initialize a zero-filled PA tensor of shape [total_blocks, 128, n, d].
     pa_tensor = torch.zeros((total_blocks, block_size, n, d), dtype=tensor_bsnd.dtype, device="cpu")
 
-    # 3. 逐 Batch + 逐逻辑 Block 填充
+    # 3. Populate the tensor one batch item and logical block at a time.
     for batch_idx in range(b):
         curr_actual_seq = actual_seq[batch_idx].item()
         if curr_actual_seq <= 0:
@@ -286,30 +286,31 @@ def fp8_bsnd_to_pa_format(tensor_bsnd, block_table, actual_seq, block_size, devi
         # 截断有效序列长度到总长度以内
         curr_actual_seq = min(curr_actual_seq, s)
 
-        # 当前 batch 的原始数据和 Block Table
+        # Source data and block table for the current batch item.
         curr_tokens = tensor_bsnd[batch_idx]  # [s, n, d]
-        curr_global_block_ids = block_table[batch_idx]  # [num_blocks_per_batch]：每个逻辑 block 对应的全局 ID
+        curr_global_block_ids = block_table[batch_idx]  # [num_blocks_per_batch]: the global ID of each logical block.
 
-        # 按 128 切分逻辑 block，逐个处理
+        # Process logical blocks of 128 tokens one at a time.
         for logical_block_idx in range(num_blocks_per_batch):
-            # 步骤 1：获取当前逻辑 block 对应的全局 PA block ID（唯一）
+            # Step 1: Look up the unique global PA block ID for this logical block.
             global_pa_block_id = curr_global_block_ids[logical_block_idx].item()
-            # 校验全局 ID 合法性
+            # Validate the global block ID.
             if global_pa_block_id < 0 or global_pa_block_id >= total_blocks:
                 raise ValueError(f"全局 Block ID {global_pa_block_id} 超出范围 [0, {total_blocks-1}]")
 
-            # 步骤 2：计算当前逻辑 block 的 token 范围
-            token_start = logical_block_idx * block_size  # 逻辑 block 起始 token
-            token_end = min((logical_block_idx + 1) * block_size, curr_actual_seq)  # 结束 token（不超过有效长度）
-            # 无有效 token，跳过
+            # Step 2: Compute the token range for this logical block.
+            token_start = logical_block_idx * block_size  # First token in the logical block.
+            # Cap the token range at the valid sequence length.
+            token_end = min((logical_block_idx + 1) * block_size, curr_actual_seq)
+            # Skip blocks with no valid tokens.
             if token_start >= token_end:
                 continue
 
-            # 步骤 3：填充当前逻辑 block 的有效 token 到全局 PA block 中
-            # token_offset：token 在 block 内的偏移（0~127）
+            # Step 3: Copy valid tokens from this logical block to the global PA block.
+            # token_offset is the offset within the block (0 to 127).
             for token_in_block_offset in range(token_end - token_start):
-                src_token_idx = token_start + token_in_block_offset  # 原始张量的 token 索引
-                # 填充：PA[全局block_id, 块内偏移, :, :] = 原始token数据
+                src_token_idx = token_start + token_in_block_offset  # Token index in the source tensor.
+                # Copy the source token into PA[global_block_id, token_offset, :, :].
                 pa_tensor[global_pa_block_id, token_in_block_offset] = curr_tokens[src_token_idx]
     return pa_tensor.to(device)
 
