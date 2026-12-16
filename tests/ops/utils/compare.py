@@ -33,20 +33,20 @@ def compare(t: torch.Tensor, t_ref: torch.Tensor, name, atol, rtol, max_error_ra
         max_error_count: 显示的最大误差点数量（同时也是误差点阈值的上限）
     """
     def check_is_nan_inf():
-        # ========== 核心新增：检测t中的NaN和Inf并直接报错 ==========
-        # 1. 检测NaN
+        # Fail immediately if t contains NaN or infinity.
+        # 1. Detect NaN.
         nan_mask = torch.isnan(t)
         nan_count = nan_mask.sum().item()
 
-        # 2. 检测Inf（包含+Inf和-Inf）
+        # 2. Detect positive or negative infinity.
         inf_mask = torch.isinf(t)
         inf_count = inf_mask.sum().item()
  
-        # 若存在NaN或Inf，拼接错误信息并报错
+        # Build the error message and raise if NaN or infinity is present.
         if nan_count > 0 or inf_count > 0:
             error_msg = f"\n========== 张量 {name} 检测到非法值（禁止存在NaN/Inf）=========="
 
-            # 打印NaN信息
+            # Report NaN locations.
             if nan_count > 0:
                 nan_positions = torch.nonzero(nan_mask, as_tuple=False)
                 show_nan_count = min(nan_count, max_error_count)
@@ -55,7 +55,7 @@ def compare(t: torch.Tensor, t_ref: torch.Tensor, name, atol, rtol, max_error_ra
                     pos_tuple = tuple(p.item() for p in nan_positions[i])
                     error_msg += f"\n  位置 {pos_tuple}"
 
-            # 打印Inf信息（区分+Inf/-Inf）
+            # Report infinity locations and signs.
             if inf_count > 0:
                 inf_positions = torch.nonzero(inf_mask, as_tuple=False)
                 show_inf_count = min(inf_count, max_error_count)
@@ -71,7 +71,7 @@ def compare(t: torch.Tensor, t_ref: torch.Tensor, name, atol, rtol, max_error_ra
             # 抛出断言错误，终止函数执行
             assert False, error_msg
  
-    # check 是否是nan 或 inf
+    # Check for NaN or infinity.
     check_is_nan_inf()
  
     # 先验证张量的基本属性一致
@@ -82,7 +82,7 @@ def compare(t: torch.Tensor, t_ref: torch.Tensor, name, atol, rtol, max_error_ra
     # 计算误差点数量的阈值（取比例计算值和最大数量的较小值）
     error_count_threshold = round(max_error_ratio * t_ref.numel())
 
-    # 计算误差掩码（超过阈值的位置为True）
+    # Compute the error mask. True marks values outside the tolerance.
     diff_abs = (t - t_ref).abs()
     tolerance = atol + rtol * t_ref.abs()
     diff_mask = diff_abs > tolerance
@@ -104,7 +104,7 @@ def compare(t: torch.Tensor, t_ref: torch.Tensor, name, atol, rtol, max_error_ra
         show_count = min(error_count, max_error_count)
         print(f"显示前 {show_count} 个误差点（位置 | 待比较值 | 参考值 | 绝对误差 | 允许阈值）：")
 
-        # 遍历前N个误差点打印详细信息
+        # Print details for the first N mismatches.
         for i in range(show_count):
             pos = error_positions[i]
 
