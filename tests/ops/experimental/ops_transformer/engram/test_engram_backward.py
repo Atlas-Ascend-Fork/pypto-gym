@@ -195,9 +195,9 @@ def main():
 
 
 # ═══════════════════════════════════════════════════════════════════
-# ACLGraph 入图测试 (PyPTO + npugraph_ex)
-# 参考 pypto/python/tests/st/operator/pg/test_pg_lightning_indexer_prolog_quant_hif8.py
-# op 签名顺序对齐 engram_backward_wrapper:
+# ACLGraph capture test with PyPTO and npugraph_ex.
+# See pypto/python/tests/st/operator/pg/test_pg_lightning_indexer_prolog_quant_hif8.py.
+# Use the argument order from engram_backward_wrapper.
 #   grad_out, hidden_states, embeddings, weight_key, weight_value,
 #   gamma_key, gamma_query, score_cache, gate_cache, key_cache, value_cache,
 #   clamp_value, eps
@@ -285,7 +285,7 @@ def run_engram_backward_acl_case(b, s, m_h=4, h=1280, de=512):
 
     kernel_args, kwargs = _make_case(device, b, s, m_h, h, de)
 
-    # Benchmark + FP64 golden (与 run_engram_backward_case 同源)
+    # Benchmark and FP64 reference using the same inputs as run_engram_backward_case.
     with torch.no_grad():
         benchmark_grads = engram_backward_golden(*kernel_args, **kwargs)
     golden_args = tuple(arg.detach().cpu().to(torch.float64) for arg in kernel_args)
