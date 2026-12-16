@@ -93,12 +93,12 @@ def run_test(cfg: TestConfig):
     logger.info("  Q shape:  %s", q.shape)
     logger.info("  scale:    %.6f", scale)
 
-    # PyPTO 实现
+    # PyPTO implementation.
     dq, dk, dv = flash_attention_score_grad_wrapper(
         q, k, v, dy, sm, ss, ao, scale,
         num_heads=cfg.num_heads, head_dim=cfg.head_dim)
 
-    # Golden 参考
+    # Golden reference.
     inputs = AttentionGradInputs(q, k, v, dy, sm, ss, ao, scale)
     dq_g, dk_g, dv_g = flash_attention_score_grad_golden(inputs)
 
