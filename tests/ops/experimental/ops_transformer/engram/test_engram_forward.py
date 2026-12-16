@@ -131,7 +131,8 @@ def run_engram_forward_case(b, s, m_h=4, h=1280, de=512, seed=42, return_cache=T
 
     inputs = _make_case(device, b, s, m_h, h, de, seed=seed)
 
-    # Kernel: 恒返回 5 元组 (return_cache=False 时后 4 项为 None, zip 按 compare_names 截断)
+    # The kernel always returns five values. If return_cache=False, the last four are None.
+    # zip stops at compare_names.
     npu_outputs = engram_forward_wrapper(*inputs, return_cache=return_cache)
 
     # Benchmark: same inputs at low-precision dtype
@@ -163,8 +164,8 @@ def run_engram_forward_case(b, s, m_h=4, h=1280, de=512, seed=42, return_cache=T
 
 # ═══════════════════════════════════════════════════════════════════
 # Test case matrix: (b, s, m_h, h, de)
-# return_cache 不进矩阵: pytest 由第二层 parametrize 覆盖, 直调 main() 由
-# 命令行 --no-cache 控制 (与 --acl 同款风格)
+# A separate pytest parametrization covers return_cache. Direct calls to main() use the
+# --no-cache flag, following the same pattern as --acl.
 # ═══════════════════════════════════════════════════════════════════
 
 CASES = [
@@ -221,8 +222,8 @@ def main():
 
 
 # ═══════════════════════════════════════════════════════════════════
-# ACLGraph 入图测试 (PyPTO + npugraph_ex)
-# 参考 pypto/python/tests/st/operator/pg/test_pg_lightning_indexer_prolog_quant_hif8.py
+# ACLGraph capture test with PyPTO and npugraph_ex.
+# See pypto/python/tests/st/operator/pg/test_pg_lightning_indexer_prolog_quant_hif8.py.
 # ═══════════════════════════════════════════════════════════════════
 pyptolib = torch.library.Library("pypto", "FRAGMENT")
 pyptolib.define(
@@ -297,7 +298,7 @@ def run_engram_forward_acl_case(b, s, m_h=4, h=1280, de=512, seed=42):
 
     inputs = _make_case(device, b, s, m_h, h, de, seed=seed)
 
-    # Benchmark + FP64 golden (与 run_engram_forward_case 同源)
+    # Benchmark and FP64 reference using the same inputs as run_engram_forward_case.
     with torch.no_grad():
         benchmark_outputs = _forward_outputs(*inputs)
     golden_args = tuple(arg.detach().cpu().to(torch.float64) for arg in inputs)
