@@ -179,7 +179,7 @@ def _run_attention_and_golden_simple(inputs, attn_cfg):
 
 @pytest.mark.soc("950", "910")
 def test_attention():
-    # 使用 torch 生成数据
+    # Generate the data with PyTorch.
     torch_npu.npu.config.allow_internal_format = True
     device_id = os.environ.get('TILE_FWK_DEVICE_ID', 0)
     device = f'npu:{device_id}'
