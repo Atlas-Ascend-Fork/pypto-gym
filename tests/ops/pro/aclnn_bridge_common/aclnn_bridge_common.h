@@ -12,15 +12,17 @@
  * \file aclnn_bridge_flex_attention.h
  * \brief
  *
- * pybind11 桥: 将 aclnn C++ 接口转为 Python 可调用的 torch.Tensor 接口.
+ * pybind11 bridge exposing the ACLNN C++ interface through a Python-callable torch.Tensor interface.
  *
- * 运行时通过 dlopen/dlsym 从 libcust_opapi.so(ASCEND_CUSTOM_OPP_PATH / LD_LIBRARY_PATH)查找 aclnn 符号,
- * 运行时按动态库符号查找链加载 aclnn 入口(dlopen/dlsym).
+ * Use dlopen/dlsym to resolve ACLNN symbols from libcust_opapi.so at runtime.
+ * Search ASCEND_CUSTOM_OPP_PATH or LD_LIBRARY_PATH.
+ * Load ACLNN entry points at runtime using the shared-library symbol search order and dlopen/dlsym.
  *
- * 公共层(torch<->aclnn 转换/符号加载)见 tests/ops/pro/aclnn_bridge_common/aclnn_bridge_common.h.
+ * See tests/ops/pro/aclnn_bridge_common/aclnn_bridge_common.h for Torch/ACLNN conversions and symbol loading.
  *
- * 编译: ENABLE_TESTS=ON 时由 CMake 链编译为 aclnn_bridge_flex_attention.so → build/<soc>/tests/
- * 消费: pytest --mode aclnn → 根 conftest.py 注入 sys.path → op_caller.get_op_caller("flex_attention")
+ * With ENABLE_TESTS=ON, CMake builds aclnn_bridge_flex_attention.so into build/<soc>/tests/.
+ * In pytest --mode aclnn, the root conftest.py sets sys.path for
+ * op_caller.get_op_caller("flex_attention").
  *//**
  * Copyright (c) 2026 Huawei Technologies Co., Ltd.
  * This program is free software, you can redistribute it and/or modify it under the terms and conditions of
@@ -35,15 +37,16 @@
  * \file aclnn_bridge_flex_common.h
  * \brief
  *
- * aclnn 测试桥公共层: torch <-> aclnn 的类型转换与运行库符号加载.
+ * Shared ACLNN test bridge support for Torch/ACLNN type conversion and runtime symbol loading.
  *
- * 仅测试使用(ENABLE_TESTS=ON), 不随 whl/run 交付.
- * 运行时按动态库符号查找链加载 aclnn 入口(dlopen/dlsym).
+ * Used only with ENABLE_TESTS=ON and omitted from wheel and .run packages.
+ * Load ACLNN entry points at runtime using the shared-library symbol search order and dlopen/dlsym.
  *
- * 公共层(torch<->aclnn 转换/符号加载)见 tests/ops/pro/aclnn_bridge_common/aclnn_bridge_common.h.
+ * See tests/ops/pro/aclnn_bridge_common/aclnn_bridge_common.h for Torch/ACLNN conversions and symbol loading.
  *
- * 消费: 算子 tests/ 下的 pybind11 桥 include 本头, 并 link CMake 目标 aclnn_bridge_common.
- * 实现为 header-only(inline + 函数内 static 缓存), 各算子模块独立编译、无公共库链接依赖.
+ * The operator's pybind11 bridge under tests/ includes this header and links the aclnn_bridge_common CMake target.
+ * The header-only implementation uses inline functions and function-local static caches.
+ * Each operator module builds independently with no shared-library link dependency.
  */
 
 #ifndef PYPTO_GYM_ACLNN_BRIDGE_COMMON_H
@@ -60,7 +63,7 @@
 
 namespace gym_test_bridge {
 
-// 查找链: ① ASCEND_CUSTOM_OPP_PATH → ② LD_LIBRARY_PATH
+// Search ASCEND_CUSTOM_OPP_PATH first, then LD_LIBRARY_PATH.
 inline void *load_opapi_lib() {
     static void *handle = []() -> void * {
         const char *custom_opp = std::getenv("ASCEND_CUSTOM_OPP_PATH");
@@ -87,7 +90,7 @@ inline void *get_opapi_func(const char *name) {
     return func;
 }
 
-// aclCreateTensor/aclDestroyTensor 等由 libnnopbase.so 提供(libcust_opapi.so 的运行时依赖).
+// libnnopbase.so, a runtime dependency of libcust_opapi.so, provides aclCreateTensor and aclDestroyTensor.
 inline void *get_acl_meta_func(const char *name) {
     struct Cache {
         void *create_tensor = nullptr;
@@ -151,7 +154,7 @@ inline aclTensor *make_acl_tensor(const c10::optional<torch::Tensor> &opt_tensor
     const auto strides = tensor.strides();
     std::vector<int64_t> storage_dims = {
         static_cast<int64_t>(tensor.storage().nbytes() / tensor.itemsize())};
-    // 算子注册的所有输入/输出均为 FORMAT_ND, 不能按 rank 推断 NCL/NCHW.
+    // All registered operator inputs and outputs use FORMAT_ND, so tensor rank cannot determine NCL or NCHW layout.
     return create_tensor(sizes.data(), static_cast<uint64_t>(sizes.size()),
                          to_acl_dtype(tensor.scalar_type()), strides.data(),
                          tensor.storage_offset(), ACL_FORMAT_ND, storage_dims.data(),
@@ -159,8 +162,8 @@ inline aclTensor *make_acl_tensor(const c10::optional<torch::Tensor> &opt_tensor
                          const_cast<void *>(tensor.storage().data()));
 }
 
-// ValueDepend 输入由 host tiling 消费: op_build 默认接口把它生成为 aclIntArray
-// (host 值), nnopbase 只对数组输入提供 Host placement, 因此这里物化 host 拷贝.
+// Host tiling consumes ValueDepend inputs. The default op_build interface represents them as aclIntArray
+// (host values). nnopbase supports host placement only for array inputs, so materialize a host copy here.
 inline aclIntArray *make_acl_int_array(const c10::optional<torch::Tensor> &opt_tensor,
                                        std::vector<torch::Tensor> &keepalive) {
     if (!opt_tensor.has_value() || !opt_tensor->defined()) {
@@ -193,7 +196,7 @@ inline void destroy_acl_int_array(aclIntArray *array) {
 }
 
 inline aclrtStream get_current_npu_stream() {
-    // 从 Python 侧取 torch_npu 当前流, 避免桥直接依赖 torch_npu C++ 头/库.
+    // Get the current torch_npu stream from Python to avoid a direct dependency on torch_npu C++ headers or libraries.
     pybind11::object stream_obj =
         pybind11::module_::import("torch_npu").attr("npu").attr("current_stream")();
     int64_t raw_stream = stream_obj.attr("npu_stream").cast<int64_t>();
