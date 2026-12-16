@@ -63,7 +63,7 @@ def softmax_l1_norm_golden(
 
     qf = q.float()
     for r in range(sq_tiles):
-        # --- 定位 batch_id / s1_idx / offsets（复刻 get_seq_length）---
+        # --- Locate batch_id, s1_idx, and offsets as in get_seq_length ---
         if has_seq_q:
             batch_id, s1_idx = _find_batch_seqused(seq_q, r)
             if is_tnd:
@@ -118,10 +118,10 @@ def softmax_l1_norm_golden(
         if s2_real <= 0:
             continue
 
-        # --- q 行 ---
+        # --- q row ---
         q_row = qf[t1_off + s1_idx] if is_tnd else qf[batch_id, s1_idx]
 
-        # --- 选中的 kv [s2_real, d] ---
+        # --- Selected kv rows [s2_real, d] ---
         if is_sparse:
             if is_tnd:
                 idx = sparse_indices[t1_off + s1_idx, 0, :s2_real].long()
@@ -135,7 +135,7 @@ def softmax_l1_norm_golden(
             else:
                 kv = k[batch_id, :s2_real, 0, :].float()
 
-        # --- lse 行 ---
+        # --- lse row ---
         lse_row = lse[0, t1_off + s1_idx] if is_tnd else lse[batch_id, s1_idx, 0]
 
         qk = kv @ q_row.t()
