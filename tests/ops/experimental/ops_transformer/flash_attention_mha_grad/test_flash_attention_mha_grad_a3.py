@@ -52,7 +52,7 @@ logging.basicConfig(level=logging.INFO, format='%(message)s', force=True)
 
 NUM_HEADS_DEFAULT = 8
 HEAD_DIM_DEFAULT = 64
-# KV 序列维度的分块大小 (全局配置常量)
+# Block size for the KV sequence dimension, set as a global configuration constant.
 S1_TILE = 2048
 S2_TILE = 2048
 
