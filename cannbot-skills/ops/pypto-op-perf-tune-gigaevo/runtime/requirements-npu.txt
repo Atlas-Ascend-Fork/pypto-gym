@@ -1,0 +1,59 @@
+# requirements-npu.txt — curated gigaevo dependencies for the NPU tuning pipeline.
+#
+# gigaevo's own pyproject.toml declares ~35 deps, but we install it with
+# `pip install -e . --no-deps` (see scripts/bootstrap_runtime.sh) because a
+# plain `pip install -e .` would move numpy to >=2.0 and pandas to ==2.2.2,
+# which breaks the torch_npu stack (torch_npu needs numpy 1.26.x). This file
+# is the safe subset the NPU pipeline actually imports, verified against the
+# gigaevo commit in pin.env (2026-12-10, including the profile-guided rewrite search).
+#
+# bootstrap_runtime.sh installs ONLY the entries missing from the target env,
+# and refuses any resolution that would upgrade numpy/torch/pandas.
+#
+# --- run.py hard imports (module level, crash at startup if missing) ---
+python-dotenv          # run.py:7 load_dotenv
+hydra-core>=1.3.0      # run.py:8 @hydra.main
+omegaconf>=2.3.0       # run.py:12 DictConfig + ${oc.env:...} resolvers
+loguru>=0.7.0          # run.py:11 logger
+matplotlib             # monitoring/live_frontier_compare.py:53 module-level import (run.py:32)
+pydantic>=2.0.0        # config/validation.py + stage config models
+orjson                 # disk storage serialization
+PyYAML>=6.0            # config parsing
+ruamel.yaml>=0.18      # config round-trip editing
+click                  # CLI entry points
+cloudpickle            # program payload serialization
+tqdm>=4.65.0           # progress bars
+diffpatch              # patch application (mutation writes)
+jinja2                 # prompt templates
+networkx               # runner DAG traversal
+psutil>=5.9.0          # resource monitoring
+# --- LLM stack (engine via the generic llm=api preset, and the rewrite search: both
+#     instantiate langchain_openai.ChatOpenAI) ---
+openai>=1.0.0          # ChatOpenAI transport
+langchain>=0.3.0
+langchain-core>=0.3.0  # llm/bandit.py, llm/models.py BaseChatModel
+langchain-openai>=0.2.0  # config/llm/*.yaml _target_
+langgraph>=1.0
+langfuse>=4.0.0,<5
+# --- evolution / measurement extras we actually use ---
+optuna                 # [optimization] extra; composite mutation optuna_operator;
+                       # no floor pin (gigaevo declares none) — campaigns VALIDATED
+                       # against 5.0.0; installed version is recorded in
+                       # _runtime/runtime_env.json "deps" so reports name what ran
+plotly>=5.0            # monitoring/flow_profiler.py render path
+tensorboardX           # default tensorboard logging tracker
+
+# EXCLUDED on purpose (do NOT add back without re-checking against torch_npu):
+#   redis, fakeredis[lua]  — disk storage backend only (SKILL.md "no Redis")
+#   numpy>=2.0             — CONFLICT: torch_npu needs 1.26.x; use the env's numpy
+#   pandas==2.2.2          — pin fights the NPU env; not imported on our path
+#   scipy, scikit-learn, catboost — engine eager-math paths unused by NPU tuning
+#   seaborn                — plotting extra beyond frontier compare
+#   cma, jax, optax, sympy, shapely — other [optimization] extras
+#   litellm                — declared by gigaevo's pyproject, but no module at the
+#                       pinned commit imports it (the LLM path is langchain_openai)
+#   transformers, sentence-transformers, chromadb, nltk, bm25s, PyStemmer,
+#   datasets, tenacity, absl-py, immutabledict, mmar-carl — [chains] extra
+#   pytest-asyncio, pytest-timeout — test-only: needed to run the runtime's own
+#                       tests (tests/conftest.py has an autouse async fixture and
+#                       pytest.ini passes --timeout); not imported by the pipeline

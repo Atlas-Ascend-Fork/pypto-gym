@@ -1,0 +1,30 @@
+# @package _global_
+# Copyright (c) 2026 Huawei Technologies Co., Ltd.
+# This program is free software, you can redistribute it and/or modify it under the terms and conditions of
+# CANN Open Software License Agreement Version 2.0 (the "License").
+# Please refer to the License for details. You may not use this file except in compliance with the License.
+# THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
+# INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
+# See LICENSE in the root of the software repository for the full text of the License.
+# -----------------------------------------------------------------------------------------------------------
+# Hybrid: LLM code-rewrite + Optuna knob-search, weighted round-robin (3 LLM : 1 Optuna).
+# Combines parameter search with LLM evolution. Enable with: mutation=composite
+mutation_operator:
+  _target_: gigaevo.evolution.mutation.optuna_operator.CompositeMutationOperator
+  names: [llm, optuna]
+  weights: [3, 1]
+  operators:
+    - _target_: gigaevo.evolution.mutation.mutation_operator.LLMMutationOperator
+      llm_wrapper: ${ref:llm}
+      mutation_mode: ${mutation_mode}
+      problem_context: ${problem_context}
+      strip_comments_and_docstrings: ${strip_comments_and_docstrings}
+      prompts_dir: ${prompts.dir}
+      prompt_fetcher: ${prompt_fetcher}
+    - _target_: gigaevo.evolution.mutation.optuna_operator.OptunaRefineMutationOperator
+      llm_wrapper: ${ref:llm}
+      problem_context: ${problem_context}
+      measure_path: ${problem.dir}/_measure.py
+      n_trials: 5
+      n_startup_trials: 3
+      eval_timeout: 200

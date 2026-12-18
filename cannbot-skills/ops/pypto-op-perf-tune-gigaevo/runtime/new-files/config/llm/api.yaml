@@ -1,0 +1,79 @@
+# @package _global_
+# Copyright (c) 2026 Huawei Technologies Co., Ltd.
+# This program is free software, you can redistribute it and/or modify it under the terms and conditions of
+# CANN Open Software License Agreement Version 2.0 (the "License").
+# Please refer to the License for details. You may not use this file except in compliance with the License.
+# THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
+# INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
+# See LICENSE in the root of the software repository for the full text of the License.
+# -----------------------------------------------------------------------------------------------------------
+
+# Generic headless-API preset: ANY OpenAI-protocol endpoint, knobs via env/CLI.
+#
+#   llm=api model_name=<model-code> llm_reasoning_effort=low max_tokens=65536
+#
+# Works for any endpoint that answers these requests — a vendor's API, a routing
+# service, a subscription endpoint, a local proxy — all authenticate with an
+# OpenAI-protocol bearer token. The preset names no provider and no model: the
+# operator names both (OPENAI_BASE_URL, model_name), and the skill's probe decides
+# whether the endpoint qualifies.
+#
+# Credentials: gigaevo is a HEADLESS process — harness credentials do not transfer;
+# the operator supplies the key and the URL it belongs to via the repo-root .env
+# (loaded by python-dotenv): OPENAI_API_KEY and OPENAI_BASE_URL. A
+# `llm_base_url=<endpoint>` launch override beats OPENAI_BASE_URL; with neither, the
+# default below applies: a dead loopback address, so nothing outside this box is reached.
+#
+# Reasoning effort: the words an endpoint accepts are its own (max/high/low on one model,
+# minimal/low/medium/high on another). Default low, in both modes (the launch block sets it
+# the settings saved once): at max a call takes minutes — measured on one endpoint at about
+# 65 tokens/s, 353-1174 s for one mutation call (19-67 K reasoning tokens) — against a median
+# 56 s for a whole program at low. What the default costs the engine depends on the kernel:
+# measured there, 1.32x on apply_adam against 3.26x at max (four mutants each); on
+# mla_prolog_v3 none of 73 mutants was valid at low in three runs before the static-shape
+# option and the legalizer's Cube budgets, and with them one low run gave 7 of 23 valid, the
+# best 5.93x, where the max run before them compiled 4 of 15 (the best 1.85x) — so for the
+# engine, high or max is the operator's call (SKILL.md Step 0.5a). The profile-guided search
+# launches with low whatever is saved: at a high effort it is slow, and at low it delivered
+# (1.88x and 4.84x on those two kernels).
+#
+# Note: max_tokens MUST cover thinking + answer on reasoning endpoints (one model
+# at max effort produced 39252 reasoning tokens on a mutation prompt — a 32768 cap
+# truncates mid-thought with zero answer content). 65536 measured safe.
+# The library sends this budget as `max_completion_tokens`: an endpoint that reads only
+# `max_tokens` does not enforce it (SKILL.md Step 5b has the override that adds that name).
+
+defaults:
+  - single
+
+# The key's own URL (repo-root .env or the environment); the launch line overrides it.
+# With neither, a dead loopback address: no provider's endpoint is a default of this preset.
+llm_base_url: "${oc.env:OPENAI_BASE_URL,http://127.0.0.1:9/v1}"
+
+llm:
+  # How the shape of an answer is asked for. json_schema: a strict JSON-schema response format,
+  # which the endpoint enforces. A forced tool call (function_calling, a stock preset's
+  # choice) leaves the shape to the model, and at the low effort that lost answers: measured on
+  # one endpoint, 7 of 41 lineage answers and 2 of 42 insights answers of one engine run came
+  # back as a tool call whose arguments did not validate (a list of items written into one
+  # object) and were dropped — none in 62 answers of an engine run under json_schema
+  # (SKILL.md Step 0.5a). An endpoint that has
+  # no such response format fails the probe's section 3 before a launch: run it with
+  # `llm.structured_output_method=function_calling` (the LLM block: LLM_STRUCTURED_OUTPUT_METHOD).
+  structured_output_method: json_schema
+  models:
+    - _target_: langchain_openai.ChatOpenAI
+      model: ${model_name}
+      api_key: ${oc.env:OPENAI_API_KEY}
+      temperature: ${temperature}
+      max_tokens: ${max_tokens}
+      base_url: ${llm_base_url}
+      request_timeout: ${request_timeout}
+      max_retries: 2
+      extra_body:
+        thinking:
+          type: enabled
+        reasoning_effort: ${llm_reasoning_effort}
+  probabilities: [1.0]
+  writer: ${ref:writer}
+  max_concurrent: ${llm_max_concurrent}

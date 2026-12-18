@@ -1,0 +1,127 @@
+# @package _global_
+# Copyright (c) 2026 Huawei Technologies Co., Ltd.
+# This program is free software, you can redistribute it and/or modify it under the terms and conditions of
+# CANN Open Software License Agreement Version 2.0 (the "License").
+# Please refer to the License for details. You may not use this file except in compliance with the License.
+# THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
+# INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
+# See LICENSE in the root of the software repository for the full text of the License.
+# -----------------------------------------------------------------------------------------------------------
+#
+# PyPTO NPU kernel tuning pipeline.
+#
+# Config composition only: it layers a worker-side device-span measurement onto the
+# declarative `pipeline=custom` DAG. Nothing else changes — the full evaluation /
+# insight / lineage graph is inherited verbatim from custom.yaml.
+#
+# The measurement machinery is shared (gigaevo.npu.pypto_devspan) — a tuning problem
+# supplies ONLY a `golden.py` (`build_golden(inputs)`) and a tolerance. This wires the
+# shared measurer, bound to that golden, as `worker_side_eval` so it runs INSIDE the
+# exec_runner worker (a compiled PyPTO kernel is a `PyCapsule` that cannot cross IPC).
+#
+# `get_object_from_path` prepends `${problem.dir}` to the parent sys.path before
+# resolving `golden.build_golden`, so it imports both parent-side (for this lookup)
+# and worker-side (the subprocess gets the same path entry via `python_path=` on
+# CallProgramFunction).
+
+defaults:
+  - custom
+  - _self_
+
+# NOTE: pypto_tune extends the declarative `custom` DAG, which does NOT read
+# external memory cards. Launch with `memory=none` (the framework default is
+# `memory=v2`), or the pipeline/memory compat check will stop the run.
+
+# Correctness tolerance for the device-span golden check. Override per op on the CLI,
+# e.g. `pypto_atol=2e-2` for a fused reduce op with more fp32 tile reassociation.
+pypto_atol: 1.0e-2
+# Relative tolerance for the paired correctness check (|out-gold| <= atol + rtol*|gold|,
+# matching the frozen vendor test, typically rtol=7.8125e-3). 0.0 = pure absolute (legacy).
+pypto_rtol: 0.0
+
+# Which device-span measurer scores every candidate (both share the golden +
+# pypto_atol/rtol interface and the warm-up count; the baseline gate must use the same one).
+# ONE measurer per run — they cannot work simultaneously: the swimlane measurer is the
+# default; CANN is a fallback, taken only for a kernel the swimlane measurer fails on,
+# because PyPTO's profiler does not work on it.
+#   gigaevo.npu.pypto_devspan.PyptoDevspanMeasurer — pypto profiler swimlane
+#     (runtime_debug_mode=1): unmeasured warm-ups, an L2 flush, then ONE measured call.
+#     Matches the gym SwimlaneAnalyzer's absolute numbers; use for STATIC kernels /
+#     swimlane-parity reporting. This is the fitness definition everywhere.
+#   gigaevo.npu.pypto_devspan_dynamic.PyptoDevspanDynamicMeasurer — CANN torch_npu.profiler.
+#     The CANN-only option: it never enables runtime_debug_mode, so the kernel is compiled
+#     and run un-instrumented and there is no CACHE_RELOC crash on
+#     device_sched_mode/loop_unroll/DYNAMIC — STATIC and DYNAMIC kernels are timed alike.
+#     The same protocol with ONE profiled call: `pypto_warmup_iters` unprofiled calls (the first
+#     compiles the kernel), an unprofiled L2 flush, then the profiled one; the device span
+#     is the window over every compute kernel of that call, eager torch-npu ops included.
+#     It produces no swimlane, and its numbers are not interchangeable with swimlane ones.
+#     Select with:
+#       pypto_measurer_target=gigaevo.npu.pypto_devspan_dynamic.PyptoDevspanDynamicMeasurer
+pypto_measurer_target: gigaevo.npu.pypto_devspan.PyptoDevspanMeasurer
+
+# Profile-guided rewrite search (gigaevo.npu.rewrite_search): a SEQUENTIAL loop that
+# `run.py` drives instead of the MAP-Elites engine, from this same configuration. Each
+# rewrite is written from an analysis of the selected parent's CANN and PyPTO traces, so
+# no candidate starts before the previous one is measured; the engine (`off`) has no
+# captures and can run mutants in parallel.
+pypto_profile_guidance: "on"
+#   profiler = CANN + PyPTO captures of every selected parent;
+#   control  = the same loop without captures (a matched control).
+pypto_profile_arm: profiler
+#   Independent-sampling seed of one repetition.
+pypto_profile_repetition: 1
+#   The installed pypto-op-perf-tune skill directory, whose analyzers read the captures
+#   (profiler arm only): env PYPTO_PERF_SKILL_DIR, or pass pypto_profile_skill_dir=<dir>.
+pypto_profile_skill_dir: ${oc.env:PYPTO_PERF_SKILL_DIR, null}
+
+# Static shapes for the engine's mutants (gigaevo.npu.static_shapes). The workload of a run is
+# frozen, so a dynamic axis has one size for the run: with the axis declared static in the kernel's
+# signature, a mutant may compute on the whole tensor. The mutation operator declares it — in the
+# signature of every mutant it writes, `pypto.DYNAMIC` becomes `pypto.STATIC` — because a model at a
+# low reasoning effort batches the kernel's loop over that axis and leaves the signature alone,
+# which cannot compile (measured on one kernel: 29 such mutants in three runs at the low effort,
+# none compiled; at the max effort the model declared the axis static itself in 15 of 15). The seed
+# is never touched, so the baseline is the operator's own kernel. `false` gives the model's code to
+# the compiler as it wrote it. A kernel made static compiles for the shapes of this workload only.
+# With the axis static and the tiles kept inside the Cube buffers by the legalizer, a later run
+# at the low effort sent 23 mutants of that kernel to the device: 8 compiled and ran, 7 valid,
+# the best at 5.93x the seed's span in that run (270.3 against 1603.8 us).
+pypto_static_shapes: true
+mutation_operator:
+  _target_: gigaevo.npu.static_shapes.StaticShapesLLMMutationOperator
+  static_shapes: ${pypto_static_shapes}
+
+pipeline:
+  id: pypto_tune
+
+dag_blueprint:
+  nodes:
+    # PyPTO kernels legitimately need `import os` / `torch` / `pypto`; the safe-mode
+    # AST denylist (default in `custom`) rejects them. Kernel evolution runs trusted
+    # code in an isolated worker, so disable it for this pipeline.
+    ValidateCodeStage:
+      safe_mode: false
+    CallProgramFunction:
+      # Compile evolved kernels from a real on-disk file with independent __future__
+      # flags — PyPTO re-reads kernel source from co_filename and inspects real
+      # annotations. Off by default framework-wide; on for PyPTO tuning.
+      materialize_source: true
+      worker_side_eval:
+        _target_: ${pypto_measurer_target}
+        golden: ${get_object_from_path:golden.build_golden,${problem.dir}}
+        atol: ${pypto_atol}
+        rtol: ${pypto_rtol}
+        # Freezes make_inputs: its AST fingerprint is taken from the baseline on the
+        # parent side and re-checked before EVERY evaluation. A mutant that edits
+        # make_inputs changes the timed workload while the kernel-vs-golden comparison
+        # stays self-consistent, so without this the result is is_valid=1 on a
+        # different problem (pypto-gym#489, review finding 2).
+        pypto_reference_baseline: ${problem.dir}/initial_programs/baseline.py
+        # The warm-up count is one knob, `pypto_warmup_iters`, read by both measurers (default
+        # 2, never below 1: the first call compiles the kernel): unmeasured calls before
+        # the L2 flush and the measured one. The key is deliberately absent here so the
+        # measurers' shared default is the single definition; to change it, ADD it on the
+        # launch line (the leading `+` is Hydra's struct mode — without it the override
+        # is rejected):
+        #   '+dag_blueprint.nodes.CallProgramFunction.worker_side_eval.pypto_warmup_iters=3'

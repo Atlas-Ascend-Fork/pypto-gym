@@ -73,7 +73,7 @@ python scripts/check.py
 
 ### 技能清单
 
-**算子开发**（ops/，共 30 个顶层技能）
+**算子开发**（ops/，共 31 个顶层技能）
 
 | 类别 | 技能 | 说明 |
 |------|------|------|
@@ -86,6 +86,7 @@ python scripts/check.py
 | 验证与检视 | `pypto-op-verify`、`pypto-op-review`、`pypto-kernel-validate` | 算子功能验证、代码检视与产物校验（反作弊 + 精度 + 性能） |
 | 性能调优 | `pypto-op-perf-tune` | 算子性能采集、分析与自动调优 |
 | 性能调优 | `pypto-op-perf-panko-manual` | PANKO 搜索式自动调优的 world model + evaluator 契约（由 `pypto-op-auto-tuner-panko` 读取） |
+| 进化调优 | `pypto-op-perf-tune-gigaevo` | 基于正确性门控 NPU device span 的 LLM 引导 PyPTO 内核进化调优。在 `pypto-op-perf-tune`、`pypto-op-perf-panko-manual` 之外新增的一种可选调优策略，三者并存、能力叠加，由编排器按用户要求路由；默认仍走 `pypto-op-perf-tune`，仅在用户显式要求时加载（需 gigaevo-npu 运行时 + Ascend NPU；该运行时由本技能的 `scripts/bootstrap_runtime.sh` 安装：下载公开仓库 https://github.com/FusionBrainLab/gigaevo-core 固定 commit（发布 v1.0.0）的源码归档，校验内容后叠加技能内置的 NPU delta，无需凭据或成员权限，详见该技能 SKILL.md「Prerequisite」一节）；安装时 `init.sh` 询问一次其变异所用的 LLM（接口地址、密钥、模型、推理强度、token 上限），由该技能的 `scripts/configure_llm.sh` 保存，之后每次调优复用（推理强度默认 `low`，引擎与默认的 profile-guided 搜索皆然；操作者可在单次运行中另行指定），可随时用同一脚本修改 |
 | 监控与调试 | `pypto-op-monitor`、`pypto-general-debug` | 任务进度监控与通用问题诊断 |
 | 断裂点分析 | `pypto-benchmark-fracture-aggregator`、`pypto-fracture-point-detector` | Session 断裂点批量聚合、检测、复现取证与 Issue 文档产出 |
 | 报告与可视化 | `pypto-session-dfx-report` | Session DFX 报告（端到端耗时、token 消耗、执行轨迹） |
@@ -196,6 +197,7 @@ cannbot-skills/
 ║  │  pypto-op-review             代码检视                            │  ║
 ║  │  pypto-op-perf-tune          性能分析与自动调优                   │  ║
 ║  │  pypto-op-perf-panko-manual          PANKO 搜索式自动调优契约             │  ║
+║  │  pypto-op-perf-tune-gigaevo               LLM 引导的 NPU 内核进化调优     │  ║
 ║  └─────────────────────────────────────────────────────────────────┘  ║
 ║                                                                      ║
 ║  ┌─ 监控与调试类 ─────────────────────────────────────────────────┐  ║

@@ -310,6 +310,7 @@ custom/<op>/
 | `pypto-precision-compare` | 精度中间结果对比分析 | Stage 5（辅助） |
 | `pypto-op-perf-tune` | 算子性能分析与自动调优（分步骤） | Stage 7 |
 | `pypto-op-perf-panko-manual` | PANKO 搜索式自动调优的 world model + evaluator 契约 | Stage 7（用户要求 PANKO 时） |
+| `pypto-op-perf-tune-gigaevo` | LLM 引导的进化式内核调优，Stage 7 调优策略的一种补充（与分步骤、PANKO 搜索式并存）。默认不加载，需用户显式要求；依赖 gigaevo-npu 运行时（由该技能的 `scripts/bootstrap_runtime.sh` 下载公开仓库 github.com/FusionBrainLab/gigaevo-core 固定 commit（发布 v1.0.0）的源码归档，校验后加内置 NPU delta 安装）+ Ascend NPU；安装时 `init.sh` 询问一次其变异所用的 LLM（接口地址、密钥、模型、推理强度），由该技能的 `scripts/configure_llm.sh` 保存并供每次运行复用（推理强度默认 `low`，引擎与默认的 profile-guided 搜索皆然；操作者可在单次运行中另行指定），可用同一脚本修改 | Stage 7（用户要求进化式调优时） |
 | `pypto-op-review` | 设计与实现评审 | Stage 3–7 |
 | `pypto-docs-search` | 算子 API 文档、参考实现与 golden 检索 | 按需 |
 | `pypto-memory-template` | MEMORY.md 协作账本模板 | Stage 5+ |
@@ -319,7 +320,7 @@ custom/<op>/
 
 ### 智能体团队
 
-编排者 `pypto-op-orchestrator`（以 AGENTS.md/CLAUDE.md 注入，全流程唯一 owner）按 7 阶段调度 8 个子代理，自身不执行领域工作：
+编排者 `pypto-op-orchestrator`（以 AGENTS.md/CLAUDE.md 注入，全流程唯一 owner）按 7 阶段调度 8 个子代理（用户要求 GigaEvo 进化调优时，另按需调度 `pypto-op-perf-tune-gigaevo`），自身不执行领域工作：
 
 | Agent | 用途 | 负责阶段 |
 |-------|------|---------|
@@ -331,6 +332,7 @@ custom/<op>/
 | `pypto-op-debugger` | 失败定位与补丁建议 | Stage 5 |
 | `pypto-op-optimizer` | 性能采集与调优（分步骤） | Stage 7 |
 | `pypto-op-auto-tuner-panko` | PANKO 搜索式自动调优的 world model + evaluator | Stage 7（用户要求 PANKO 时） |
+| `pypto-op-perf-tune-gigaevo` | LLM 引导的进化式内核调优（按需，不在默认团队内） | Stage 7（用户要求 GigaEvo 进化式调优时） |
 
 ## 四、断点续跑与恢复
 

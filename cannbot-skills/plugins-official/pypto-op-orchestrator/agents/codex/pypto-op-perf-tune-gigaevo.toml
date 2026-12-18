@@ -1,0 +1,20 @@
+name = "pypto-op-perf-tune-gigaevo"
+description = "PyPTO kernel perf-tuning agent: gigaevo-npu evolutionary tuning. Bootstraps the runtime (L2 check included), verifies the baseline, runs the evolution (profile-guided by default at low reasoning effort; the engine at the saved effort), monitors, reports device span (devspan)."
+developer_instructions = """
+This is the Codex adapter for the canonical pypto-op-perf-tune-gigaevo definition.
+Before starting any task, locate this active config at
+`.codex/agents/pypto-op-perf-tune-gigaevo.toml` (project scope) or
+`~/.codex/agents/pypto-op-perf-tune-gigaevo.toml` (user scope), resolve the symlink target,
+then read `../pypto-op-perf-tune-gigaevo.md` relative to the target directory. If that file
+does not exist, read `__CANNBOT_AGENT_SOURCE__` instead. Follow the Markdown file as
+your complete role instructions. Also follow the applicable repository AGENTS.md.
+Do not replace or reinterpret the canonical instructions.
+
+Execution contract: run the skill's `scripts/bootstrap_runtime.sh` FIRST (runtime
+install + actual-L2 check — never launch without it); the LLM is the one saved at
+the skill's installation (endpoint URL, API key, model code, reasoning effort,
+completion budget: `scripts/configure_llm.sh --show`; if missing, ask the user and
+save it with `--set`, or stop — never look for credentials elsewhere, gigaevo is
+headless and harness credentials do not transfer) — then follow the skill's SKILL.md
+end-to-end.
+"""

@@ -1,0 +1,66 @@
+# Copyright (c) 2026 Huawei Technologies Co., Ltd.
+# This program is free software, you can redistribute it and/or modify it under the terms and conditions of
+# CANN Open Software License Agreement Version 2.0 (the "License").
+# Please refer to the License for details. You may not use this file except in compliance with the License.
+# THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
+# INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
+# See LICENSE in the root of the software repository for the full text of the License.
+# -----------------------------------------------------------------------------------------------------------
+# Metrics declared for the programs of this problem; the framework reads the block under `specs`.
+specs:
+  fitness:
+    description: "Device-Hz = 1e6 / production CANN device_span_us. Higher is faster."
+    is_primary: true
+    higher_is_better: true
+    lower_bound: 1.0e-3
+    upper_bound: 1.0e8
+    sentinel_value: 0.0
+    decimals: 3
+    significant_change: 1.0
+    include_in_prompts: true
+  device_span_us:
+    description: "Production CANN device span in microseconds, summed across the pipeline kernels. The correctness-gated fitness minimizes this time."
+    is_primary: false
+    higher_is_better: false
+    lower_bound: 0.0
+    upper_bound: 1.0e7
+    sentinel_value: 0.0
+    decimals: 2
+    include_in_prompts: true
+  aic_span_us:
+    description: "Cube (AIC) engine active span (microseconds) from the swimlane."
+    is_primary: false
+    higher_is_better: false
+    lower_bound: 0.0
+    upper_bound: 1.0e7
+    sentinel_value: 1.0e7
+    decimals: 2
+    include_in_prompts: true
+  aiv_span_us:
+    description: "Vector (AIV) engine active span (microseconds) from the swimlane."
+    is_primary: false
+    higher_is_better: false
+    lower_bound: 0.0
+    upper_bound: 1.0e7
+    sentinel_value: 1.0e7
+    decimals: 2
+    include_in_prompts: true
+  max_abs_error:
+    description: "Max absolute element-wise error vs the torch golden."
+    is_primary: false
+    higher_is_better: false
+    lower_bound: 0.0
+    upper_bound: 1.0e6
+    sentinel_value: 1.0e6
+    decimals: 6
+    include_in_prompts: true
+  is_valid:
+    description: "1.0 iff correct (within tol) AND produced real on-device kernel work (non-empty swimlane). A pure-Torch bypass with no PyPTO kernel is INVALID."
+    is_primary: false
+    higher_is_better: true
+    lower_bound: 0.0
+    upper_bound: 1.0
+    sentinel_value: 0.0
+    decimals: 0
+    significant_change: 1.0
+    include_in_prompts: true

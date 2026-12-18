@@ -112,7 +112,7 @@ VERSION="1.0.0"
 # --- Plugin-specific filters ---
 EXCLUDED_SKILL=""
 # Skill whitelist (space-separated list) - references shared ops
-INCLUDED_SKILLS="pypto-api-explore pypto-docs-search pypto-general-debug pypto-golden-generate pypto-intent-understand pypto-memory-template pypto-op-design pypto-op-develop pypto-op-knowledge pypto-op-monitor pypto-op-perf-tune pypto-op-plan pypto-op-review pypto-op-verify pypto-orchestration-manual pypto-op-perf-panko-manual pypto-precision-compare pypto-precision-debug"
+INCLUDED_SKILLS="pypto-api-explore pypto-docs-search pypto-general-debug pypto-golden-generate pypto-intent-understand pypto-memory-template pypto-op-design pypto-op-develop pypto-op-knowledge pypto-op-monitor pypto-op-perf-tune pypto-op-perf-tune-gigaevo pypto-op-plan pypto-op-review pypto-op-verify pypto-orchestration-manual pypto-op-perf-panko-manual pypto-precision-compare pypto-precision-debug"
 # Agent whitelist (shell pattern) - uses local agents/. pypto-* catches the 8 stage
 # subagents.
 INCLUDED_AGENT_PATTERN="pypto-*"
@@ -775,6 +775,25 @@ if [ "$LEVEL" = "project" ] &&
     grep -Fqx "$installed_config_entry" "$git_common_dir/info/exclude" ||
         printf '%s\n' "$installed_config_entry" >> "$git_common_dir/info/exclude"
 fi
+
+# pypto-op-perf-tune-gigaevo asks, once, which LLM its mutations use: model, endpoint URL,
+# key, reasoning effort, max tokens. The skill's own script asks and saves the answer in the
+# skill's own _runtime directory (where the skill installs its runtime); every tuning run
+# reuses it, and the skill asks again only if the settings are missing. Asked here only for
+# an installation that has that skill, only on a terminal (without one the script only says
+# where the settings go), and only while nothing is saved: a saved answer is reused, never
+# asked again. A failure there must not fail the installation.
+GIGAEVO_LLM_INSTALLED=false
+GIGAEVO_LLM_CONFIG="$SHARED_SKILL_ROOT/pypto-op-perf-tune-gigaevo/scripts/configure_llm.sh"
+if [ -n "$SHARED_SKILL_ROOT" ] && echo "$SKILLS_TO_INSTALL" | grep -qw "pypto-op-perf-tune-gigaevo" \
+   && [ -f "$GIGAEVO_LLM_CONFIG" ]; then
+    GIGAEVO_LLM_INSTALLED=true
+    GIGAEVO_LLM_ENV_FILE="$(bash "$GIGAEVO_LLM_CONFIG" --path 2>/dev/null || true)"
+    if [ ! -f "$GIGAEVO_LLM_ENV_FILE" ]; then
+        bash "$GIGAEVO_LLM_CONFIG" \
+            || warn "the LLM for gigaevo mutations was not saved — the skill asks for it at its first tuning run"
+    fi
+fi
 echo ""
 
 # --- Step 5: Health check ---
@@ -800,6 +819,16 @@ if [ -d "$DEVKIT_CACHE/docs" ]; then
     ok "PyPTO devkit cache present: $DEVKIT_CACHE"
 else
     health_errors="${health_errors}\n  $(echo -e "${YELLOW}⚠${NC}") pypto devkit cache not assembled yet — API Explorer / Design skills will run ops/pypto-docs-search/scripts/sync_devkit.py on demand"
+fi
+
+# Check the LLM the gigaevo skill's mutations use (asked above on a terminal and saved by
+# its scripts/configure_llm.sh; the skill asks itself at its first tuning run otherwise)
+if [ "$GIGAEVO_LLM_INSTALLED" = true ]; then
+    if [ -f "$GIGAEVO_LLM_ENV_FILE" ]; then
+        ok "pypto-op-perf-tune-gigaevo: LLM for mutations saved — change it with its scripts/configure_llm.sh"
+    else
+        health_errors="${health_errors}\n  $(echo -e "${YELLOW}⚠${NC}") pypto-op-perf-tune-gigaevo: no LLM saved for its mutations yet — the skill asks at its first tuning run, or run its scripts/configure_llm.sh"
+    fi
 fi
 
 # Check config file

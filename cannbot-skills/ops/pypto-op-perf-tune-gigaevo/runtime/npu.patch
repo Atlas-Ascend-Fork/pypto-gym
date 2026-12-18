@@ -1,0 +1,544 @@
+diff --git a/config/constants/llm.yaml b/config/constants/llm.yaml
+index b17908d..15b5a7c 100644
+--- a/config/constants/llm.yaml
++++ b/config/constants/llm.yaml
+@@ -2,6 +2,11 @@
+ # LLM default parameters
+ 
+ temperature: 0.6
++# Headless-API reasoning effort (llm=api preset; OpenAI-protocol reasoning_effort). Default
++# low: one mutation call at max measured 353-1174 s (19-67 K reasoning tokens at about 65
++# tokens/s) against a median 56 s for a whole program at low (the trade-off: the skill's docs).
++# The words an endpoint accepts are its own; the skill's probe asks which ones it does.
++llm_reasoning_effort: low
+ max_tokens: 81920
+ # Optional hard cap for reasoning tokens on compatible OpenAI-style endpoints.
+ # Set a concrete value only with an LLM preset that forwards this parameter.
+diff --git a/gigaevo/cli/status.py b/gigaevo/cli/status.py
+index 671a1a2..ee535fb 100644
+--- a/gigaevo/cli/status.py
++++ b/gigaevo/cli/status.py
+@@ -59,6 +59,14 @@ def _format_metric_value(value: float | None, name: str, specs: dict[str, dict])
+         return "?"
+     spec = specs.get(name, {})
+     sentinel = spec.get("sentinel_value")
++    if sentinel is not None:
++        # Coerce: YAML 1.1 needs `1.0e+7`, so a metrics.yaml written `1.0e7` loads as the
++        # STRING "1.0e7" and never equals the float, silently printing the sentinel as a
++        # real measurement instead of N/A.
++        try:
++            sentinel = float(sentinel)
++        except (TypeError, ValueError):
++            sentinel = None
+     if sentinel is not None and value == sentinel:
+         return "N/A"
+     decimals = spec.get("decimals", 3)
+diff --git a/gigaevo/config/resolvers.py b/gigaevo/config/resolvers.py
+index bfea64c..dc9bcb4 100644
+--- a/gigaevo/config/resolvers.py
++++ b/gigaevo/config/resolvers.py
+@@ -1,10 +1,27 @@
++from pathlib import Path
+ import re
++import sys
+ 
+ import hydra
+ from hydra.utils import instantiate
+ from omegaconf import DictConfig, ListConfig, OmegaConf
+ 
+ 
++def _get_object_from_path(obj: str, path_entry: str):
++    """Resolve a dotted symbol after ensuring ``path_entry`` is on ``sys.path``.
++
++    Used by per-problem configs (e.g. ``pipeline=pypto_tune`` referencing
++    ``_measure.measure``) to make a problem-local module importable
++    parent-side before ``hydra.utils.get_object`` does the lookup. The worker
++    subprocess separately gets the same entry via ``python_path=`` on
++    ``CallProgramFunction``, so parent and worker resolve the same callable.
++    """
++    resolved = str(Path(path_entry).resolve())
++    if resolved not in sys.path:
++        sys.path.insert(0, resolved)
++    return hydra.utils.get_object(obj)
++
++
+ def _ref_resolver(path, *, _root_):
+     """
+     OmegaConf resolver for resolving and optionally instantiating configuration objects,
+@@ -54,6 +71,9 @@ def register_resolvers() -> None:
+     OmegaConf.register_new_resolver(
+         "get_object", lambda obj: hydra.utils.get_object(obj), replace=True
+     )
++    OmegaConf.register_new_resolver(
++        "get_object_from_path", _get_object_from_path, replace=True
++    )
+     OmegaConf.register_new_resolver("merge", lambda x, y: x + y, replace=True)
+     OmegaConf.register_new_resolver("len", lambda arr: len(arr), replace=True)
+     OmegaConf.register_new_resolver("ref", _ref_resolver, replace=True)
+diff --git a/gigaevo/entrypoint/default_pipelines.py b/gigaevo/entrypoint/default_pipelines.py
+index e84c15c..403a229 100644
+--- a/gigaevo/entrypoint/default_pipelines.py
++++ b/gigaevo/entrypoint/default_pipelines.py
+@@ -1,7 +1,7 @@
+ from __future__ import annotations
+ 
+ from collections.abc import Callable
+-from typing import ClassVar
++from typing import Any, ClassVar
+ 
+ import yaml
+ 
+@@ -90,6 +90,12 @@ class PipelineBuilder:
+         self._max_code_length: int = MAX_CODE_LENGTH
+         self._archive_gate_enabled: bool = False
+         self._optimization_time_budget: float | None = None
++        # Optional worker-side result callable threaded into CallProgramFunction
++        # (e.g. PyPTO on-device measurement). None = ordinary evaluation.
++        self._worker_side_eval: Callable[[Any], Any] | None = None
++        # Compile evolved code from a real on-disk file (source-introspecting JITs
++        # like PyPTO); off by default. Threaded into CallProgramFunction.
++        self._materialize_source: bool = False
+ 
+     # Stage operations - add, replace, remove
+     def add_stage(self, name: str, factory: StageFactory) -> PipelineBuilder:
+@@ -189,6 +195,8 @@ class DefaultPipelineBuilder(PipelineBuilder):
+         archive_gate_enabled: bool = False,
+         include_legacy_feedback: bool = True,
+         program_format_feature: PipelineFeature | None = None,
++        worker_side_eval: Callable[[Any], Any] | None = None,
++        materialize_source: bool = False,
+     ):
+         super().__init__(ctx, dag_timeout=dag_timeout, max_parallel=max_parallel)
+         self._stage_timeout = stage_timeout
+@@ -196,6 +204,8 @@ class DefaultPipelineBuilder(PipelineBuilder):
+         self._max_code_length = max_code_length
+         self._archive_gate_enabled = archive_gate_enabled
+         self._program_format_feature = program_format_feature
++        self._worker_side_eval = worker_side_eval
++        self._materialize_source = bool(materialize_source)
+         self._optimization_time_budget: float | None = None
+         self.apply_feature(SourceProgramEvaluationFeature())
+         if program_format_feature is not None:
+@@ -398,6 +408,8 @@ class SourceProgramEvaluationFeature(PipelineFeature):
+                 timeout=stage_timeout,
+                 max_memory_mb=MAX_MEMORY_MB,
+                 max_output_size=MAX_OUTPUT_SIZE,
++                worker_side_eval=builder._worker_side_eval,
++                materialize_source=builder._materialize_source,
+             ),
+         )
+ 
+diff --git a/gigaevo/entrypoint/lineage_memory_pipeline.py b/gigaevo/entrypoint/lineage_memory_pipeline.py
+index 414f8fb..9bddaa1 100644
+--- a/gigaevo/entrypoint/lineage_memory_pipeline.py
++++ b/gigaevo/entrypoint/lineage_memory_pipeline.py
+@@ -60,6 +60,9 @@ is an engine-hook feature configured separately by ``memory/write``.
+ 
+ from __future__ import annotations
+ 
++from collections.abc import Callable
++from typing import Any
++
+ from loguru import logger
+ 
+ from gigaevo.entrypoint.constants import (
+@@ -379,6 +382,8 @@ class GuidedMutationPipelineBuilder(DefaultPipelineBuilder):
+         memory_block_last: bool = False,
+         program_format_feature: PipelineFeature | None = None,
+         enable_chain_structural_metrics: bool = False,
++        worker_side_eval: Callable[[Any], Any] | None = None,
++        materialize_source: bool = False,
+     ):
+         super().__init__(
+             ctx,
+@@ -390,6 +395,8 @@ class GuidedMutationPipelineBuilder(DefaultPipelineBuilder):
+             archive_gate_enabled=archive_gate_enabled,
+             include_legacy_feedback=False,
+             program_format_feature=program_format_feature,
++            worker_side_eval=worker_side_eval,
++            materialize_source=materialize_source,
+         )
+         if enable_chain_structural_metrics:
+             self.apply_feature(ChainStructuralMetricsFeature())
+@@ -469,6 +476,8 @@ class MemoryGuidedMutationPipelineBuilder(GuidedMutationPipelineBuilder):
+         memory_block_last: bool = False,
+         program_format_feature: PipelineFeature | None = None,
+         enable_chain_structural_metrics: bool = False,
++        worker_side_eval: Callable[[Any], Any] | None = None,
++        materialize_source: bool = False,
+     ):
+         super().__init__(
+             ctx,
+@@ -485,6 +494,8 @@ class MemoryGuidedMutationPipelineBuilder(GuidedMutationPipelineBuilder):
+             memory_block_last=memory_block_last,
+             program_format_feature=program_format_feature,
+             enable_chain_structural_metrics=enable_chain_structural_metrics,
++            worker_side_eval=worker_side_eval,
++            materialize_source=materialize_source,
+         )
+ 
+         self.apply_feature(
+diff --git a/gigaevo/llm/models.py b/gigaevo/llm/models.py
+index 1c845ea..e94a759 100644
+--- a/gigaevo/llm/models.py
++++ b/gigaevo/llm/models.py
+@@ -6,7 +6,7 @@ from contextvars import ContextVar
+ import json
+ import os
+ import random
+-from typing import TYPE_CHECKING, Any, Literal, cast
++from typing import TYPE_CHECKING, Any, Literal, cast, get_origin
+ import urllib.error
+ import urllib.request
+ 
+@@ -161,6 +161,39 @@ def _schema_for_method(schema: Any, method: str | None) -> Any:
+     return schema
+ 
+ 
++def _parse_text_answer(schema: Any, content: str | list[str | dict]) -> Any:
++    """Read an answer that came as text where the wire format asked for a tool call.
++
++    Several agents' prompts end by asking for "a single JSON object" or "a single JSON
++    array — no prose", and a model that follows the prompt over the forced ``tool_choice``
++    returns that as content, with no tool call. It is the answer the schema asks for —
++    an array being the schema's one list field — so it is read here instead of being
++    dropped. Anything that does not validate against ``schema`` returns ``None``, and the
++    caller raises as it would have.
++    """
++    text = _extract_content_text(content).strip()
++    if text.startswith("```"):
++        _, _, text = text.partition("\n")
++        text = text.rpartition("```")[0].strip()
++    try:
++        if text.startswith("["):
++            fields = getattr(schema, "model_fields", None) or {}
++            lists = [name for name, field in fields.items() if get_origin(field.annotation) is list]
++            if len(fields) != 1 or len(lists) != 1:
++                return None
++            text = json.dumps({lists[0]: json.loads(text)})
++        if not text.startswith("{") or not text.endswith("}"):
++            return None
++        validator = getattr(schema, "model_validate_json", None)
++        if validator is not None:
++            return validator(text)
++        if isinstance(schema, dict):
++            return json.loads(text)
++    except Exception:  # noqa: BLE001 - a text that does not validate is no answer
++        return None
++    return None
++
++
+ class MultiModelRouter(Runnable):
+     """Probabilistic model router with token tracking and Langfuse tracing.
+ 
+@@ -479,6 +512,7 @@ class MultiModelRouter(Runnable):
+             task_model_map=self._task_model_map,
+             semaphore_factory=self.get_semaphore,
+             io_dump=self._io_dump,
++            schema=schema,
+         )
+ 
+ 
+@@ -496,6 +530,7 @@ class _StructuredOutputRouter(Runnable):
+         select_override: Callable[[], tuple[Any, str]] | None = None,
+         semaphore_factory: Callable[[], asyncio.Semaphore | None] | None = None,
+         io_dump: PromptIODumpHandler | None = None,
++        schema: Any = None,
+     ):
+         self._models = models
+         self._names = model_names
+@@ -506,6 +541,7 @@ class _StructuredOutputRouter(Runnable):
+         self._select_override = select_override
+         self._semaphore_factory = semaphore_factory
+         self._io_dump = io_dump
++        self._schema = schema
+ 
+     def _select(self) -> tuple[Any, str]:
+         if self._select_override is not None:
+@@ -531,6 +567,10 @@ class _StructuredOutputRouter(Runnable):
+             self._tracker.track(raw, name)
+             _remember_token_usage(raw)
+         parsed = response.get("parsed")
++        if parsed is None and self._schema is not None:
++            # no tool call to read: an answer that came as the JSON text the prompt asked for
++            content = getattr(raw, "content", "") or ""
++            parsed = _parse_text_answer(self._schema, content)
+         if parsed is None:
+             content = _extract_content_text(getattr(raw, "content", "") or "")
+             excerpt = (content[:500] + "…") if len(content) > 500 else content
+@@ -616,6 +656,7 @@ class _AutoStructuredOutputRouter(Runnable):
+             task_model_map=self._router._task_model_map,
+             semaphore_factory=self._router.get_semaphore,
+             io_dump=self._router._io_dump,
++            schema=self._schema,
+         )
+ 
+     def _log_failure(
+diff --git a/gigaevo/programs/stages/python_executors/exec_runner.py b/gigaevo/programs/stages/python_executors/exec_runner.py
+index a6c8672..5393625 100644
+--- a/gigaevo/programs/stages/python_executors/exec_runner.py
++++ b/gigaevo/programs/stages/python_executors/exec_runner.py
+@@ -1,6 +1,7 @@
+ #!/usr/bin/env python3
+ from __future__ import annotations
+ 
++import atexit
+ from contextlib import redirect_stderr, redirect_stdout
+ import io
+ import linecache
+@@ -8,13 +9,30 @@ import os
+ from pathlib import Path
+ import struct
+ import sys
++import tempfile
+ import traceback
+ import types
+ from typing import Any
+ 
+ import cloudpickle
+ 
+-_CODE_FILENAME = "user_code.py"
++_CODE_FILENAME = "user_code.py"  # phantom co_filename for the in-memory default path
++
++# On-disk mode (opt-in, see _load_module_from_code): the evolved code is materialized to
++# a REAL per-process file whose path is the compile filename. The path is per-process
++# (PID in the name): pooled workers are separate processes so they never clobber each
++# other, and each worker handles payloads sequentially, so reusing the same path across
++# calls within one worker is safe.
++_CODE_DIR = os.path.join(tempfile.gettempdir(), "gigaevo_exec_runner")
++_DISK_FILENAME = os.path.join(_CODE_DIR, f"user_code_{os.getpid()}.py")
++
++
++@atexit.register
++def _cleanup_code_file() -> None:
++    try:
++        os.unlink(_DISK_FILENAME)
++    except OSError:
++        pass
+ 
+ 
+ def _register_source(filename: str, source: str) -> None:
+@@ -23,12 +41,38 @@ def _register_source(filename: str, source: str) -> None:
+ 
+ 
+ def _load_module_from_code(
+-    code: str, *, mod_name: str = "user_code"
++    code: str, *, mod_name: str = "user_code", on_disk: bool = False
+ ) -> types.ModuleType:
+-    _register_source(_CODE_FILENAME, code)
++    """Compile and exec the evolved code into a fresh module.
++
++    ``on_disk=False`` (default) is the original behavior: compile from an in-memory
++    phantom filename, inheriting this module's compile flags. Fine for ordinary programs.
++
++    ``on_disk=True`` materializes the code to a REAL per-process file and compiles from
++    that path with ``dont_inherit=True``. Needed by SOURCE-INTROSPECTING JITs — notably
++    PyPTO, which re-reads a kernel's source from its ``co_filename`` via a raw ``open()``
++    and classifies a param as a tensor by checking the REAL annotation object; inheriting
++    ``from __future__ import annotations`` would stringify those annotations (PEP 563) and
++    silently demote every tensor param. Enabled per-run via the executor-stage option
++    ``materialize_source`` (set by ``pipeline=pypto_tune``); off by default so nothing
++    changes for non-NPU users.
++    """
++    if not on_disk:
++        _register_source(_CODE_FILENAME, code)
++        mod = types.ModuleType(mod_name)
++        sys.modules[mod_name] = mod
++        code_obj = compile(code, _CODE_FILENAME, "exec")
++        exec(code_obj, mod.__dict__)
++        return mod
++
++    _register_source(_DISK_FILENAME, code)
++    os.makedirs(_CODE_DIR, exist_ok=True)
++    with open(_DISK_FILENAME, "w", encoding="utf-8") as fh:
++        fh.write(code)
+     mod = types.ModuleType(mod_name)
++    mod.__file__ = _DISK_FILENAME
+     sys.modules[mod_name] = mod
+-    code_obj = compile(code, _CODE_FILENAME, "exec")
++    code_obj = compile(code, _DISK_FILENAME, "exec", dont_inherit=True)
+     exec(code_obj, mod.__dict__)
+     return mod
+ 
+@@ -208,7 +252,9 @@ def _run_one(payload: dict[str, Any]) -> tuple[Any | None, dict[str, Any] | None
+ 
+         _prepend_sys_path(py_path)
+         _clear_shadowed_top_level_modules(py_path)
+-        mod = _load_module_from_code(code)
++        mod = _load_module_from_code(
++            code, on_disk=bool(payload.get("materialize_source"))
++        )
+         fn = getattr(mod, fn_name, None)
+         if not callable(fn):
+             raise ValueError(f"Function '{fn_name}' not found or not callable")
+@@ -253,10 +299,16 @@ def _run_one(payload: dict[str, Any]) -> tuple[Any | None, dict[str, Any] | None
+             _restore_env(old_env)
+ 
+ 
+-def _worker_loop() -> None:
+-    """Run a persistent loop: read length-prefixed payloads, execute, write length-prefixed responses."""
++def _worker_loop(stdout=None) -> None:
++    """Run a persistent loop: read length-prefixed payloads, execute, write length-prefixed responses.
++
++    ``stdout`` is the stream the responses are written to. ``main`` passes the one it kept
++    hold of before the program's own output was redirected to a log; without the argument
++    the responses go to stdout, as they always did.
++    """
+     stdin = sys.stdin.buffer
+-    stdout = sys.stdout.buffer
++    if stdout is None:
++        stdout = sys.stdout.buffer
+     while True:
+         len_buf = stdin.read(4)
+         if not len_buf or len(len_buf) < 4:
+@@ -280,7 +332,19 @@ def _worker_loop() -> None:
+ 
+ def main() -> None:
+     if "--worker" in sys.argv:
+-        _worker_loop()
++        native_log = os.environ.get("GIGAEVO_EXEC_NATIVE_LOG")
++        if native_log is None:
++            _worker_loop(sys.stdout.buffer)
++            return
++        # Keep native compiler messages out of the binary protocol, including
++        # output emitted during module import and driver teardown.
++        with (
++            os.fdopen(os.dup(sys.stdout.fileno()), "wb") as response,
++            open(native_log, "ab", buffering=0) as log,
++        ):
++            os.dup2(log.fileno(), sys.stdout.fileno())
++            os.dup2(log.fileno(), sys.stderr.fileno())
++            _worker_loop(response)
+         return
+ 
+     try:
+diff --git a/gigaevo/programs/stages/python_executors/execution.py b/gigaevo/programs/stages/python_executors/execution.py
+index cb80463..e509ff6 100644
+--- a/gigaevo/programs/stages/python_executors/execution.py
++++ b/gigaevo/programs/stages/python_executors/execution.py
+@@ -1,6 +1,6 @@
+ from __future__ import annotations
+ 
+-from collections.abc import Sequence
++from collections.abc import Callable, Sequence
+ from pathlib import Path
+ from typing import Any, Generic, TypeVar, cast
+ 
+@@ -58,6 +58,8 @@ class PythonCodeExecutor(Stage, Generic[T]):
+         python_path: list[Path] | None = None,
+         max_output_size: int = 64 * 1024 * 1024,
+         max_memory_mb: int | None = None,
++        worker_side_eval: Callable[[Any], Any] | None = None,
++        materialize_source: bool = False,
+         **kwargs: Any,
+     ):
+         super().__init__(**kwargs)
+@@ -65,6 +67,16 @@ class PythonCodeExecutor(Stage, Generic[T]):
+         self.python_path = python_path or []
+         self.max_output_size = int(max_output_size)
+         self.max_memory_mb = int(max_memory_mb) if max_memory_mb is not None else None
++        # Optional callable applied to the program result INSIDE the exec_runner
++        # worker (e.g. PyPTO on-device measurement). Runs where the result is
++        # produced, so un-picklable handles (a compiled kernel PyCapsule) never
++        # have to cross the worker IPC boundary. None = return the result as-is.
++        self._worker_side_eval = worker_side_eval
++        # Compile the evolved code from a REAL on-disk file (with independent
++        # __future__ flags) instead of an in-memory phantom filename. Needed only
++        # by source-introspecting JITs like PyPTO; off by default. Set by
++        # pipeline=pypto_tune.
++        self._materialize_source = bool(materialize_source)
+ 
+     def _code_str(self, program: Program) -> str:
+         return program.code
+@@ -103,6 +115,8 @@ class PythonCodeExecutor(Stage, Generic[T]):
+                 timeout=int(self.timeout),
+                 max_memory_mb=self.max_memory_mb,
+                 max_output_size=self.max_output_size,
++                worker_side_eval=self._worker_side_eval,
++                materialize_source=self._materialize_source,
+             )
+ 
+             value_parsed = self.parse_output(value)
+diff --git a/gigaevo/programs/stages/python_executors/wrapper.py b/gigaevo/programs/stages/python_executors/wrapper.py
+index 4e5ebc0..b6518ff 100644
+--- a/gigaevo/programs/stages/python_executors/wrapper.py
++++ b/gigaevo/programs/stages/python_executors/wrapper.py
+@@ -164,6 +164,16 @@ class WorkerPool:
+                 self._count -= 1
+             await _kill_process_tree(proc)
+             return
++        # Opt-in per-task recycle (env GIGAEVO_RECYCLE_WORKER_PER_TASK=1): kill the worker
++        # after every task so a long-lived process cannot accumulate corrupt pypto C++
++        # runtime state (CACHE_RELOC / spurious F00003 "function nested"), which otherwise
++        # marks valid mutants invalid — worst on fast-compiling kernels. Each next task then
++        # spawns a fresh worker. Costs one worker-spawn per task. See docs/NPU.md.
++        if os.environ.get("GIGAEVO_RECYCLE_WORKER_PER_TASK") == "1":
++            async with self._lock:
++                self._count -= 1
++            await _kill_process_tree(proc)
++            return
+         self._queue.put_nowait(proc)
+ 
+     async def discard_worker(self, proc: asyncio.subprocess.Process) -> None:
+@@ -264,6 +274,7 @@ async def run_exec_runner(
+     args: Sequence[Any] | None = None,
+     kwargs: dict[str, Any] | None = None,
+     worker_side_eval: Callable[[Any], Any] | None = None,
++    materialize_source: bool = False,
+     python_path: Sequence[Path] | None = None,
+     env_updates: dict[str, Any] | None = None,
+     timeout: int,
+@@ -272,6 +283,7 @@ async def run_exec_runner(
+     cwd: Path | None = None,
+     runner_path: Path | None = None,
+     pool: WorkerPool | None = None,
++    native_output_path: Path | None = None,
+ ) -> tuple[Any, bytes, str]:
+     """
+     Run user code in an isolated subprocess with resource limits.
+@@ -292,6 +304,7 @@ async def run_exec_runner(
+         cwd: Working directory for subprocess
+         runner_path: Path to exec_runner.py script
+         pool: Worker pool for parallel runs; if None, uses default_exec_runner_pool().
++        native_output_path: Optional file for native worker stdout and stderr.
+ 
+     Returns:
+         (result_object, raw_stdout_bytes, stderr_text)
+@@ -305,6 +318,8 @@ async def run_exec_runner(
+     script = str(runner_path or _find_runner_script())
+     cwd_str = str(cwd) if cwd else None
+     env = os.environ.copy()
++    if native_output_path is not None:
++        env["GIGAEVO_EXEC_NATIVE_LOG"] = str(native_output_path.resolve())
+     env.setdefault("PYTHONDONTWRITEBYTECODE", "1")
+     env.setdefault("PYTHONUNBUFFERED", "1")
+     # Every persistent worker spawned by this process belongs to the same
+@@ -339,6 +354,7 @@ async def run_exec_runner(
+         "kwargs": dict(kwargs or {}),
+         "env": dict(env_updates) if env_updates else {},
+         "worker_side_eval": worker_side_eval,
++        "materialize_source": bool(materialize_source),
+     }
+     data = cloudpickle.dumps(payload, protocol=cloudpickle.DEFAULT_PROTOCOL)
+ 
+diff --git a/run.py b/run.py
+index c8985b3..ea335eb 100644
+--- a/run.py
++++ b/run.py
+@@ -175,6 +175,16 @@ def main(cfg: DictConfig) -> None:
+     hydra_config = HydraConfig.get().runtime
+     output_dir = Path(hydra_config.output_dir)
+     logger.info("Output dir: {} | Log: {}", output_dir, log_file_path)
++    if "pypto_profile_guidance" in cfg and str(cfg.pypto_profile_guidance).strip().lower() in (
++        "on",
++        "true",
++    ):
++        # Profile-guided rewrite search (PyPTO tuning): a sequential loop that replaces
++        # the engine, driven from this same configuration.
++        from gigaevo.npu.rewrite_search import run_profile_guided
++
++        run_profile_guided(cfg, output_dir)
++        return
+     _maybe_enable_llm_io_dump(cfg, output_dir)
+     last_n_raw = int(cfg.live_profiler.last_n)
+     last_n: int | None = last_n_raw if last_n_raw > 0 else None
