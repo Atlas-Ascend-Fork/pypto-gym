@@ -66,7 +66,7 @@ cannbot-skills/
 │   ├── pypto-pro-kernel/
 │   ├── pypto-pro-mc2-op/      # 通算融合（MC2）算子生成与优化
 │   │   └── references/          # 8 篇 Reference（架构/通信/计算/融合/解剖/开发/MoE/性能）；性能卡在 pypto-pro-kernel
-│   └── ...                   # 共 31 个顶层 Skill 子目录
+│   └── ...                   # 共 34 个顶层 Skill 子目录
 ├── model/                    # 模型适配与推理优化 Skills
 │   ├── hf-npu-e2e-workflow/
 │   ├── pypto-convert-model/
@@ -96,7 +96,7 @@ cannbot-skills/
 |------|------------|------|
 | 编排与知识类 | `pypto-orchestration-manual`、`pypto-intent-understand`、`pypto-op-knowledge`、`pypto-api-explore`、`pypto-docs-search`、`pypto-memory-template` | 编排入口、需求理解、领域知识、API 速查、文档检索、经验复用 |
 | 方案与开发类 | `pypto-op-plan`、`pypto-op-design`、`pypto-op-develop` | 实施计划、算子设计与模块接口、代码开发 |
-| 验证与调优类 | `pypto-golden-generate`、`pypto-precision-compare`、`pypto-precision-debug`、`pypto-op-verify`、`pypto-op-review`、`pypto-op-perf-tune`、`pypto-op-perf-panko-manual`、`pypto-op-perf-tune-gigaevo`、`pypto-kernel-validate` | Golden 生成、精度对比与排查、功能验证、代码检视、性能调优（分步骤 / PANKO 搜索式 / LLM 引导进化式，三者并存互补，由编排器按用户要求路由）、产物校验（反作弊 + 精度 + 性能） |
+| 验证与调优类 | `pypto-golden-generate`、`pypto-precision-compare`、`pypto-precision-debug`、`pypto-op-verify`、`pypto-op-review`、`pypto-op-perf-tune`、`pypto-op-perf-panko-manual`、`pypto-op-config-search`、`pypto-op-perf-tune-gigaevo`、`pypto-kernel-validate` | Golden 生成、精度对比与排查、功能验证、代码检视、性能调优（默认分步骤，按用户要求选择 PANKO 搜索式、config-search 配置搜索或 GigaEvo 进化式调优）、产物校验（反作弊 + 精度 + 性能） |
 | 监控与调试类 | `pypto-op-monitor`、`pypto-general-debug` | 任务监控、通用诊断 |
 | 断裂点分析与报告类 | `pypto-benchmark-fracture-aggregator`、`pypto-fracture-point-detector`、`pypto-session-dfx-report` | Session 断裂点聚合/检测/复现取证、Issue 文档产出、DFX 报告 |
 | Pro 专属类 | `pypto-pro-golden-generate`、`pypto-pro-environment-check`、`pypto-pro-precision-debug`、`pypto-pro-cann-delivery`、`pypto-pro-docs-search` | PyPTO-Pro 需求、开发、调优与调试、CANN 交付与文档检索 |

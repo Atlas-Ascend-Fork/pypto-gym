@@ -95,9 +95,9 @@ export type OrchestratorState = {
   [key: string]: unknown;
 };
 
-export type Stage7TuningMode = "stepwise" | "panko";
+export type Stage7TuningMode = "stepwise" | "panko" | "config-search";
 
-const STAGE7_TUNING_MODES: readonly string[] = ["stepwise", "panko"];
+const STAGE7_TUNING_MODES: readonly string[] = ["stepwise", "panko", "config-search"];
 
 export type TransitionInput =
   | { action: "init"; stage?: number; max_stage?: number }

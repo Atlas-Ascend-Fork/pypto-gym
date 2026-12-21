@@ -769,6 +769,17 @@
       ],
       "target": "gate",
       "rule": "Stage 7 完成门禁（仅 PANKO 路径）：路径取自 .orchestrator_state.json 的 stage7_tuning_mode，由 start_stage(stage=7, tuning_mode=...) 记录。为 \"stepwise\" 或未设置时本规则 SKIP，分步骤调优照常 complete_stage(7)。为 \"panko\" 时，complete_stage(7) 前 optimization/search_state.json 的 progress.stop_reason 必须非空——即 panko_harness.py 的 stop() 已判定真正停止（success / wall_clock / frontier_exhausted / global_stagnation / eval_budget / converged）。编排器是薄 relay，不得自行判断\"够好 / 差不多\"提前结束优化，必须 relay 到 @pypto-op-auto-tuner-panko 依 harness 发出 STOP。若 search_state.json 存在而 stage7_tuning_mode 不是 \"panko\"，说明 PANKO 已运行却未登记，同样 FAIL——否则不登记即可绕过门禁。"
+    },
+    {
+      "id": "OL64",
+      "severity": "S1",
+      "dimension": "D2",
+      "fix_effort": "E1",
+      "stages": [
+        7
+      ],
+      "target": "gate",
+      "rule": "Stage 7 完成门禁（仅 config-search 路径）：路径取自 .orchestrator_state.json 的 stage7_tuning_mode，由 start_stage(stage=7, tuning_mode=\"config-search\") 记录。为其他值或未设置且不存在 config_search_out/optuna_result.json 时本规则 SKIP。为 \"config-search\" 时，complete_stage(7) 前 config_search_out/optuna_result.json 必须存在且 finalist.delivery_status 为已交付结果（passed 或 original）。若 optuna_result.json 已存在而 stage7_tuning_mode 不是 \"config-search\"，同样 FAIL。"
     }
   ]
 }

@@ -112,9 +112,8 @@ VERSION="1.0.0"
 # --- Plugin-specific filters ---
 EXCLUDED_SKILL=""
 # Skill whitelist (space-separated list) - references shared ops
-INCLUDED_SKILLS="pypto-api-explore pypto-docs-search pypto-general-debug pypto-golden-generate pypto-intent-understand pypto-memory-template pypto-op-design pypto-op-develop pypto-op-knowledge pypto-op-monitor pypto-op-perf-tune pypto-op-perf-tune-gigaevo pypto-op-plan pypto-op-review pypto-op-verify pypto-orchestration-manual pypto-op-perf-panko-manual pypto-precision-compare pypto-precision-debug"
-# Agent whitelist (shell pattern) - uses local agents/. pypto-* catches the 8 stage
-# subagents.
+INCLUDED_SKILLS="pypto-api-explore pypto-docs-search pypto-general-debug pypto-golden-generate pypto-intent-understand pypto-memory-template pypto-op-config-search pypto-op-design pypto-op-develop pypto-op-knowledge pypto-op-monitor pypto-op-perf-tune pypto-op-perf-tune-gigaevo pypto-op-plan pypto-op-review pypto-op-verify pypto-orchestration-manual pypto-op-perf-panko-manual pypto-precision-compare pypto-precision-debug"
+# Install all stage subagents from the local agents/ directory.
 INCLUDED_AGENT_PATTERN="pypto-*"
 # Agent excluded from the agents/ install — it is the primary orchestrator and is
 # instead installed as AGENTS.md / CLAUDE.md in the project root.

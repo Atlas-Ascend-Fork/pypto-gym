@@ -1,0 +1,12 @@
+name = "pypto-op-auto-tuner-config-search"
+description = "Stage 7 config-level auto-tuner (guided search + Optuna). Reads skill pypto-op-config-search. Runs check, inspect-space, detached tune via launch_tune.sh, verifies delivery, and returns a structured JSON summary to pypto-op-orchestrator."
+developer_instructions = """
+This is the Codex adapter for the canonical pypto-op-auto-tuner-config-search definition.
+Before starting any task, locate this active config at
+`.codex/agents/pypto-op-auto-tuner-config-search.toml` (project scope) or
+`~/.codex/agents/pypto-op-auto-tuner-config-search.toml` (user scope), resolve the symlink target,
+then read `../pypto-op-auto-tuner-config-search.md` relative to the target directory. If that file
+does not exist, read `__CANNBOT_AGENT_SOURCE__` instead. Follow the Markdown file as
+your complete role instructions. Also follow the applicable repository AGENTS.md.
+Do not replace or reinterpret the canonical instructions.
+"""

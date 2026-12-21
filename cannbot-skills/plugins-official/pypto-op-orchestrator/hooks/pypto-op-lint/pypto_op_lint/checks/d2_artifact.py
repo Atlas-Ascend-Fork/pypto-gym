@@ -1116,3 +1116,72 @@ def check_ol63(ctx: CheckContext) -> Finding:
         f"harness STOP recorded (stop_reason={reason})",
         file="optimization/search_state.json",
     )
+
+
+_VALID_CS_DELIVERY = frozenset({"passed", "original"})
+
+
+def _ol64_off_path(ctx: CheckContext, mode: str, have_result: bool) -> Finding:
+    """Verdict for runs not declared as config-search."""
+    if have_result:
+        return ctx.make_finding(
+            "OL64",
+            "FAIL",
+            "config_search_out/optuna_result.json exists (config-search ran) but "
+            f"stage7_tuning_mode is {mode or 'unset'} — record the path with "
+            'state_transition(action="start_stage", stage=7, tuning_mode="config-search")',
+            file=".orchestrator_state.json",
+        )
+    return ctx.make_finding(
+        "OL64",
+        "SKIP",
+        f"stage7_tuning_mode={mode or 'unset'} — OL64 governs the config-search path only",
+    )
+
+
+def _ol64_delivery_status(ctx: CheckContext, result_path: str):
+    """Return ``(delivery_status, failure)`` parsed from ``optuna_result.json``."""
+    try:
+        with open(result_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (json.JSONDecodeError, OSError) as exc:
+        return None, ctx.make_finding(
+            "OL64", "FAIL", f"optuna_result.json failed to parse as JSON: {exc}"
+        )
+    finalist = data.get("finalist") if isinstance(data, dict) else None
+    status = finalist.get("delivery_status") if isinstance(finalist, dict) else None
+    if not isinstance(status, str) or status not in _VALID_CS_DELIVERY:
+        return None, ctx.make_finding(
+            "OL64",
+            "FAIL",
+            "config_search_out/optuna_result.json has no completed finalist.delivery_status "
+            f"(got {status!r}; expected one of {sorted(_VALID_CS_DELIVERY)})",
+            file="config_search_out/optuna_result.json",
+        )
+    return status, None
+
+
+@register("OL64")
+def check_ol64(ctx: CheckContext) -> Finding:
+    """Stage 7 completion gate on the config-search path."""
+    mode = _stage7_tuning_mode(ctx)
+    result_path = ctx.file_path(os.path.join("config_search_out", "optuna_result.json"))
+    have_result = os.path.isfile(result_path)
+    if mode != "config-search":
+        return _ol64_off_path(ctx, mode, have_result)
+    if not have_result:
+        return ctx.make_finding(
+            "OL64",
+            "FAIL",
+            "stage7_tuning_mode is config-search but config_search_out/optuna_result.json "
+            "does not exist — run config-search to completion before complete_stage(7)",
+        )
+    status, failure = _ol64_delivery_status(ctx, result_path)
+    if failure is not None:
+        return failure
+    return ctx.make_finding(
+        "OL64",
+        "PASS",
+        f"config-search delivery recorded (delivery_status={status})",
+        file="config_search_out/optuna_result.json",
+    )

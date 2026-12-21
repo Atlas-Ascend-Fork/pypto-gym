@@ -28,6 +28,7 @@ not inspect what skills each agent loads.
 | 7 | `pypto-op-debugger` | Stage 5 failure investigation |
 | 8 | `pypto-op-optimizer` | Stage 7 performance tuning (S1_SETUP / S2_COLLECT / S3_ANALYZE / S4_FRONTEND / S4_SWIMLANE / S4_INCORE / S5_REPORT). Loads `pypto-op-perf-tune` + `tune-orchestrator` per dispatch; self-manages ITER loops within each PHASE. |
 | 9 | `pypto-op-auto-tuner-panko` | Stage 7 search-based auto-tuning (PANKO), when the user asks for it. World model + evaluator. Loads `pypto-op-perf-panko-manual` per dispatch; runs one search cycle over the persisted tree and returns a CODE/STOP directive. |
+| 10 | `pypto-op-auto-tuner-config-search` | Stage 7 config-level auto-tuning (guided search + Optuna), when the user asks for config-search. Loads `pypto-op-config-search`; runs `check`, `inspect-space`, detached `launch_tune.sh`, and verified delivery. |
 
 **Separation of concerns in Stage 5 phase failure:** verifier = judge
 (pass / fail with `failure_category`); debugger = investigator (proposes a
@@ -221,8 +222,8 @@ adopted/failed optimizations, constraints, and code config to
 
 ### 9. pypto-op-auto-tuner-panko — Stage 7 search-based auto-tuning (PANKO)
 
-Used **only when the user asks for PANKO** in the initial prompt; otherwise Stage 7
-runs section 8 unchanged. Auto-tuner reads skill `pypto-op-perf-panko-manual` (the only agent
+Used **only when the user asks for PANKO** in the initial prompt.
+The auto-tuner reads skill `pypto-op-perf-panko-manual` (the only agent
 that does) and runs ONE search cycle per dispatch over
 `custom/<op>/optimization/search_state.json` — the persisted world-model tree. It is
 both the **world model** (propose δ, reflect, rescore V, insert/update/prune) and the
@@ -270,3 +271,27 @@ neither reads the skill nor runs the harness.
   its thresholds or how latency is measured; hard-coding `DEVICE`; changing the
   operator's public contract (name / arguments / shapes / dtypes / layout — only the
   internal implementation is tuned).
+
+### 10. pypto-op-auto-tuner-config-search — Stage 7 config-level auto-tuning
+
+Used **only when the user asks for config-search** in the initial prompt.
+The agent reads skill `pypto-op-config-search` and
+executes `config_search.py check`, `inspect-space`, detached `scripts/launch_tune.sh`, and
+verified finalist delivery (`perf-analyzer` `DEVICE-SPAN` + delivery tests).
+
+**Dispatch contract:**
+
+| | |
+|---|---|
+| **Inputs** | `op`, `op_dir=custom/<op>`, `DEVICE=TILE_FWK_DEVICE_ID`, `impl`/`golden`/`test` paths, `output_dir=custom/<op>/config_search_out`, optional `budget` / `--fast-measure` / `--quiet-compile` |
+| **Output** | Structured JSON summary (`status`, `output_dir`, `baseline_device_span_us`, `delivered_median_us`, `delivery_status`, `valid_measurements`, `best_impl_path`, `updated_impl`) |
+
+- **Handoff:** after returning `status == "DONE"`, the orchestrator dispatches
+  `pypto-op-verifier` in Stage 7 regression mode on `custom/<op>/<op>_impl.py`, then calls
+  `complete_stage(7)`.
+- **Gate:** Stage 6 is `complete_stage(6)` before dispatch. Lint gate **OL64** requires
+  `config_search_out/optuna_result.json` with a completed `finalist.delivery_status`
+  (`passed` or `original`) before `complete_stage(7)`.
+- **Forbidden:** calling `state_transition`; running long `tune` in the foreground instead
+  of `launch_tune.sh`; hard-coding `DEVICE`; fabricating `DEVICE-SPAN` or skipping delivery
+  verification; changing the operator's public contract.

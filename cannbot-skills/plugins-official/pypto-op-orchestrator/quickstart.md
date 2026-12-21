@@ -2,7 +2,7 @@
 
 ## 概述
 
-CANNBot PyPTO 算子开发模式适用于通过 PyPTO 开发自定义算子。由 **9 智能体团队**（orchestrator 编排者 + planner / mathematician / architect / coder / verifier / debugger / optimizer / auto-tuner-panko 8 个子代理）驱动 7 阶段状态机，覆盖从需求理解到性能调优的完整开发流程。每个阶段完成门禁校验后才能进入下一阶段，由 `state_transition` 状态机工具维护进度（`.orchestrator_state.json`），支持断点续跑与失败恢复；Stage 5+ 通过 `MEMORY.md` 协作账本记录 pass/fail 与推理过程。
+CANNBot PyPTO 算子开发模式适用于通过 PyPTO 开发自定义算子。由 **10 智能体团队**（orchestrator 编排者 + planner / mathematician / architect / coder / verifier / debugger / optimizer / auto-tuner-panko / auto-tuner-config-search 9 个子代理）驱动 7 阶段状态机，覆盖从需求理解到性能调优的完整开发流程。每个阶段完成门禁校验后才能进入下一阶段，由 `state_transition` 状态机工具维护进度（`.orchestrator_state.json`），支持断点续跑与失败恢复；Stage 5+ 通过 `MEMORY.md` 协作账本记录 pass/fail 与推理过程。
 
 ### 与 PyPTO-Pro 开发的区别
 
@@ -23,7 +23,12 @@ CANNBot PyPTO 算子开发模式适用于通过 PyPTO 开发自定义算子。�
 - 已安装 PyPTO，版本需与 CANN 配套。通过 PyPI 安装时，CANN 与 PyPTO 版本对应关系查阅 [PyPI 安装](https://pypto.gitcode.com/install/build_and_install.html#pypi)；CANN 9.1.0 版本推荐使用源码编译安装，参阅 [源码编译安装](https://pypto.gitcode.com/install/build_and_install.html)
 - 已配置 NPU 设备（支持 Ascend 910/950 PR 等芯片）
 - 已安装 OpenCode、Claude Code、TRAE、Cursor、Codex、Copilot、CodeArts 等受支持的 AI 编程工具
-- **仅 PANKO 自动调优需要**：`optuna >= 2.0`（`python3 -m pip install 'optuna>=2.0'`）。Tile 数值由 optuna 的 TPE 决定，缺失时 `init` 会明确拒绝而不是静默改用其它方式；不使用 PANKO 时无需安装
+- **PANKO** 需要 `optuna >= 2.0`（`python3 -m pip install 'optuna>=2.0'`）。
+- **config-search**（Python 3.10+）需要 `optuna >= 2.7.0`。
+  安装命令为 `python3 -m pip install 'optuna>=2.7.0'`。
+  Optuna 2.6.0 已支持 `Study.ask(fixed_distributions)` 和 `Study.tell()`，
+  但要求 `numpy < 1.20`，该版本范围不支持 Python 3.10 及以上版本。
+- 默认分步骤调优 `perf-tune` 无需安装 Optuna。
 
 ### 通用安装方式（init.sh）
 
@@ -175,7 +180,8 @@ bash /path/to/pypto-gym/cannbot-skills/plugins-official/pypto-op-orchestrator/in
 opencode agent list
 # 应看到 pypto-op-planner / pypto-op-mathematician / pypto-op-architect
 #        / pypto-op-coder / pypto-op-verifier / pypto-op-debugger / pypto-op-optimizer
-#        / pypto-op-auto-tuner-panko（编排者本身以 AGENTS.md 注入）
+#        / pypto-op-auto-tuner-panko / pypto-op-auto-tuner-config-search
+#        / pypto-op-perf-tune-gigaevo（编排者本身以 AGENTS.md 注入）
 
 # Claude Code
 claude plugin list
@@ -249,7 +255,7 @@ claude
 
 ### 核心工作流
 
-采用 7 阶段状态机驱动，9 智能体团队协作，确保算子开发质量：
+采用 7 阶段状态机驱动，10 智能体团队协作，确保算子开发质量：
 
 ```
 Stage 1: 需求规划与 API 可行性 → Stage 2: Golden 生成
@@ -264,7 +270,7 @@ Stage 1: 需求规划与 API 可行性 → Stage 2: Golden 生成
 - **Stage 4**（verifier）：独立检查设计与接口；多模块（L1）时准备对抗测试文件，单模块（L0）跳过
 - **Stage 5**（coder、verifier、debugger）：按模块闭环，逐模块完成编码→验证→修复，产出 `modules/`、集成 `<op>_impl.py`、`test_<op>.py` 与 README.md；MEMORY.md 从 Stage 5 开始写入
 - **Stage 6**（verifier）：最终 E2E 精度验证与 layout 校验
-- **Stage 7**（optimizer / auto-tuner）：默认由 optimizer 做分步骤调优（性能采集、分析与迭代调优），生成 `<op>_tuning_report.md`；**用户在 initial prompt 中要求 PANKO 时**改由 auto-tuner 以 relay 循环做搜索式自动调优，产出 `optimization/search_state.json` 与 `optimization/<op>_optimization.md`。两种路径都由 verifier 回归确认精度无损
+- **Stage 7**（optimizer / auto-tuner）：默认由 optimizer 做分步骤调优（性能采集、分析与迭代调优），生成 `<op>_tuning_report.md`；**用户在 initial prompt 中要求 PANKO 时**改由 auto-tuner 以 relay 循环做搜索式自动调优，产出 `optimization/search_state.json` 与 `optimization/<op>_optimization.md`。用户也可在初始需求中指定 config-search 配置搜索或 GigaEvo 进化调优。每次只选一种调优路径，完成后由 verifier 回归确认精度无损。
 
 每个阶段完成门禁校验后才能进入下一阶段。支持断点续跑和失败恢复，详见 AGENTS.md。
 
@@ -310,7 +316,8 @@ custom/<op>/
 | `pypto-precision-compare` | 精度中间结果对比分析 | Stage 5（辅助） |
 | `pypto-op-perf-tune` | 算子性能分析与自动调优（分步骤） | Stage 7 |
 | `pypto-op-perf-panko-manual` | PANKO 搜索式自动调优的 world model + evaluator 契约 | Stage 7（用户要求 PANKO 时） |
-| `pypto-op-perf-tune-gigaevo` | LLM 引导的进化式内核调优，Stage 7 调优策略的一种补充（与分步骤、PANKO 搜索式并存）。默认不加载，需用户显式要求；依赖 gigaevo-npu 运行时（由该技能的 `scripts/bootstrap_runtime.sh` 下载公开仓库 github.com/FusionBrainLab/gigaevo-core 固定 commit（发布 v1.0.0）的源码归档，校验后加内置 NPU delta 安装）+ Ascend NPU；安装时 `init.sh` 询问一次其变异所用的 LLM（接口地址、密钥、模型、推理强度），由该技能的 `scripts/configure_llm.sh` 保存并供每次运行复用（推理强度默认 `low`，引擎与默认的 profile-guided 搜索皆然；操作者可在单次运行中另行指定），可用同一脚本修改 | Stage 7（用户要求进化式调优时） |
+| `pypto-op-config-search` | 基于 guided search 与 Optuna 的配置级自动调优 | Stage 7（用户要求 config-search 时） |
+| `pypto-op-perf-tune-gigaevo` | LLM 引导的进化式内核调优，Stage 7 调优策略的一种补充（与分步骤、PANKO 搜索式、config-search 配置搜索并存）。默认不加载，需用户显式要求；依赖 gigaevo-npu 运行时（由该技能的 `scripts/bootstrap_runtime.sh` 下载公开仓库 github.com/FusionBrainLab/gigaevo-core 固定 commit（发布 v1.0.0）的源码归档，校验后加内置 NPU delta 安装）+ Ascend NPU；安装时 `init.sh` 询问一次其变异所用的 LLM（接口地址、密钥、模型、推理强度），由该技能的 `scripts/configure_llm.sh` 保存并供每次运行复用（推理强度默认 `low`，引擎与默认的 profile-guided 搜索皆然；操作者可在单次运行中另行指定），可用同一脚本修改 | Stage 7（用户要求进化式调优时） |
 | `pypto-op-review` | 设计与实现评审 | Stage 3–7 |
 | `pypto-docs-search` | 算子 API 文档、参考实现与 golden 检索 | 按需 |
 | `pypto-memory-template` | MEMORY.md 协作账本模板 | Stage 5+ |
@@ -320,7 +327,7 @@ custom/<op>/
 
 ### 智能体团队
 
-编排者 `pypto-op-orchestrator`（以 AGENTS.md/CLAUDE.md 注入，全流程唯一 owner）按 7 阶段调度 8 个子代理（用户要求 GigaEvo 进化调优时，另按需调度 `pypto-op-perf-tune-gigaevo`），自身不执行领域工作：
+编排者 `pypto-op-orchestrator`（以 AGENTS.md/CLAUDE.md 注入，全流程唯一 owner）按 7 阶段调度 9 个子代理（用户要求 GigaEvo 进化调优时，另按需调度 `pypto-op-perf-tune-gigaevo`），自身不执行领域工作：
 
 | Agent | 用途 | 负责阶段 |
 |-------|------|---------|
@@ -332,6 +339,7 @@ custom/<op>/
 | `pypto-op-debugger` | 失败定位与补丁建议 | Stage 5 |
 | `pypto-op-optimizer` | 性能采集与调优（分步骤） | Stage 7 |
 | `pypto-op-auto-tuner-panko` | PANKO 搜索式自动调优的 world model + evaluator | Stage 7（用户要求 PANKO 时） |
+| `pypto-op-auto-tuner-config-search` | Guided search + Optuna 配置级自动调优 | Stage 7（用户要求 config-search 时） |
 | `pypto-op-perf-tune-gigaevo` | LLM 引导的进化式内核调优（按需，不在默认团队内） | Stage 7（用户要求 GigaEvo 进化式调优时） |
 
 ## 四、断点续跑与恢复
@@ -380,7 +388,7 @@ cd pypto-gym/cannbot-skills/plugins-official/pypto-op-orchestrator && bash init.
 
 ## 总结
 
-1. PyPTO 算子开发模式通过 7 阶段状态机与 9 智能体团队实现端到端自动化：需求规划→Golden 生成→架构设计→模块分解→编码闭环→E2E 验证→性能调优
+1. PyPTO 算子开发模式通过 7 阶段状态机与 10 智能体团队实现端到端自动化：需求规划→Golden 生成→架构设计→模块分解→编码闭环→E2E 验证→性能调优
 2. 使用 `init.sh` 脚本一键安装（支持 OpenCode / Claude Code / TRAE / Cursor / Codex / Copilot / CodeArts），Claude Code 用户也可用 `/plugin install` 一键安装
 3. 各工具的 CLI 或 IDE 入口（如 `opencode`、`claude`，或 TRAE / Cursor / Codex / Copilot / CodeArts 的 IDE）即核心交互入口
 4. 所有阶段通过门禁驱动，支持断点续跑与失败恢复
