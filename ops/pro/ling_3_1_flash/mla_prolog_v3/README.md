@@ -1,6 +1,6 @@
 # MlaPrologV3（PyPTO-Pro）
 
-为百灵 Ling 3.1 Flash 储备的 MLA 前处理融合算子，位于 `ops/pypto_pro/ling_3_1_flash/mla_prolog_v3/`。现有验证覆盖独立算子调用，百灵模型的端到端集成待验证。
+为百灵 Ling 3.1 Flash 储备的 MLA 前处理融合算子，位于 `ops/pro/ling_3_1_flash/mla_prolog_v3/`。现有验证覆盖独立算子调用，百灵模型的端到端集成待验证。
 
 ## 产品支持情况
 
@@ -66,13 +66,13 @@ T 为 token 总数，三维输入时 T=B×S。固定 N=128、Hcq=1536、Hckv=512
 - 当前实现支持非量化 BF16 和 PA_BSND、BSND、TND 三种缓存模式，RoPE 维度固定为 64。
 - 运行需要支持三路 FRACTAL_NZ 权重分窗直读的 PyPTO-Pro。当前测试使用已具备该能力的 CANN 9.2.0 安装。
 
-完整算子实现位于 `mla_prolog_v3_impl.py`，包含公开入口、JIT kernel 和 VF 辅助函数。
+完整算子实现位于 `op_kernel/mla_prolog_v3_impl.py`，包含公开入口、JIT kernel 和 VF 辅助函数。
 
 ### 大小 T 调度
 
 Host 用输入形状计算 `T=B×S`，再通过 `Schedule` TilingKey 选择实现。T<1024 走单轮调度，128 个头一起交给 Query RoPE，UK 每组处理一个 M 块。T≥1024 走分轮调度，每轮最多 2560 行，上投影每完成 16 个头就交给 Query RoPE，UK 每组最多处理四个 M 块。
 
-大小 T 共用 `_query_by_heads`，由 `Schedule` 决定每批发布的头数。T 是运行时有效长度，同一次大 T 调用的短尾轮保留大 T 的交接协议，并继续按本轮行数选择下投影任务。显式 SplitM 入口使用自己的局部行交接。 [调度实现](mla_prolog_v3_impl.py#L618)
+大小 T 共用 `_query_by_heads`，由 `Schedule` 决定每批发布的头数。T 是运行时有效长度，同一次大 T 调用的短尾轮保留大 T 的交接协议，并继续按本轮行数选择下投影任务。显式 SplitM 入口使用自己的局部行交接。 [调度实现](op_kernel/mla_prolog_v3_impl.py#L618)
 
 ### SplitM 上投影入口
 
@@ -98,9 +98,9 @@ Host 用输入形状计算 `T=B×S`，再通过 `Schedule` TilingKey 选择实�
 
 | 文件 | 作用 |
 | --- | --- |
-| [mla_prolog_v3_impl.py](mla_prolog_v3_impl.py) | 公开入口、TilingKey、混合 JIT kernel 和 VF |
-| [test_mla_prolog_v3.py](../../../../tests/ops/pypto_pro/ling_3_1_flash/mla_prolog_v3/test_mla_prolog_v3.py) | pytest 用例与精度判定 |
-| [mla_prolog_v3_golden.py](../../../../tests/ops/pypto_pro/ling_3_1_flash/mla_prolog_v3/mla_prolog_v3_golden.py) | 确定性输入与独立的 CPU FP32 参考 |
+| [op_kernel/mla_prolog_v3_impl.py](op_kernel/mla_prolog_v3_impl.py) | 公开入口、TilingKey、混合 JIT kernel 和 VF |
+| [tests/test_mla_prolog_v3.py](tests/test_mla_prolog_v3.py) | pytest 用例与精度判定 |
+| [tests/mla_prolog_v3_golden.py](tests/mla_prolog_v3_golden.py) | 确定性输入与独立的 CPU FP32 参考 |
 
 ## 调用示例
 
@@ -110,7 +110,7 @@ Host 用输入形状计算 `T=B×S`，再通过 `Schedule` TilingKey 选择实�
 import torch
 import torch_npu
 
-from ops.pypto_pro.ling_3_1_flash.mla_prolog_v3.mla_prolog_v3_impl import mla_prolog_v3
+from ops.pro.ling_3_1_flash.mla_prolog_v3.op_kernel.mla_prolog_v3_impl import mla_prolog_v3
 
 device = "npu:0"
 he = 7168
@@ -151,8 +151,8 @@ assert query_norm.shape == (1, 1, 1536)
 在同一已配置的 NPU 环境下，从仓库根目录运行测试。设备编号通过 `TILE_FWK_DEVICE_ID` 指定，默认使用可见设备 0。
 
 ```bash
-python -m pytest tests/ops/pypto_pro/ling_3_1_flash/mla_prolog_v3 --mode jit -q
-python tests/ops/pypto_pro/ling_3_1_flash/mla_prolog_v3/test_mla_prolog_v3.py
+python -m pytest ops/pro/ling_3_1_flash/mla_prolog_v3/tests --mode jit -q
+python ops/pro/ling_3_1_flash/mla_prolog_v3/tests/test_mla_prolog_v3.py
 ```
 
 pytest 默认运行 PA_BSND 尾块用例（T=112、113）。其他缓存布局、跨轮写回和显式上投影用例仍可按需单独验证。直接运行脚本会执行六个代表性用例。

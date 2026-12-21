@@ -179,15 +179,15 @@ pypto-gym/
 │   │   ├── qwen3_5/                         # Qwen3.5 GDR 前向/反向
 │   │   ├── qwen3_next/                      # Qwen3-Next Gated Delta Rule
 │   │   └── experimental/                    # 实验性算子
-│   ├── pypto_pro/                           # PyPTO Pro 算子（整改中，后续将合并到pro）
 │   └── pro/                                 # Pro 二进制交付算子（op_host / op_kernel / tests）
 │       ├── deepseek_v4/                     # DeepSeek V4 Mixed Quant Sparse Flash MLA（PyPTO JIT）
 │       ├── deepseek_v4_1/                   # DeepSeek V4.1 IFA Pro 算子
 │       ├── kimi_k3/                         # Kimi K3 KDA / MLA 系列
 │       ├── minimax_m4/                      # MiniMax M4 稀疏注意力索引打分与选块
-│       ├── ling_3_1_flash/                  # Ling 3.1 Flash KDA 二进制算子
+│       ├── ling_3_1_flash/                  # Ling 3.1 Flash KDA / MLA Prolog V3
+│       ├── llada2/                          # LLaDA2 Liger Cross Entropy Loss（PyPTO JIT）
 │       ├── glm/                             # GLM 稀疏 Flash MLA 前向
-│       ├── experimental/                    # 实验性 Pro 二进制算子（conv/flex_attention）, jit算子（quant_bmm/quant_gemm）
+│       ├── experimental/                    # 实验性 Pro 算子（conv/flex_attention/ops_transformer/quant_*）
 │       └── build_ops.yaml                   # .run / whl 的 --ops ALL 构建清单
 ├── python/                                  # Python 包入口、JIT loader、Torch / ACLNN 绑定
 ├── scripts/                                 # .run 打包、安装与卸载脚本
@@ -249,12 +249,11 @@ pypto-gym/
 | `pro/deepseek_v4_1/` | atten_epilogue, attn_prologue, compressor_v2, engram_gate, engram_gate_bwd, engram_hash, indexer_prologue_k, indexer_prologue_qw, kv_compress_epilog_v2, mega_mhc, mhc_post_fwd, mhc_pre_fuse, mixed_quant_sparse_flash_mla, mixed_quant_sparse_flash_mla_metadata, quant_lightning_indexer, quant_sparse_lightning_indexer | DeepSeek V4.1 IFA Pro 算子（JIT 直调 + ACLNN 双路由交付形态） |
 | `pro/kimi_k3/` | block_attn_res_update_rms_norm, commit_recurrent_kda_replayssm, flash_kda_cp_preprocess, fused_recurrent_kda_replayssm, fused_recurrent_kda_snapshot, kda_cp_main, mega_recurrent_kda, mega_recurrent_kda_replayssm, quant_mla_prolog | Kimi K3 KDA / MLA 系列：CP 预处理、状态递推、replay/snapshot、整层融合等 |
 | [`pro/minimax_m4/`](ops/pro/minimax_m4/index_score_topk/README.md) | index_score_topk | MiniMax M4 稀疏注意力索引打分与选块（PyPTO-Pro JIT） |
-| `pro/ling_3_1_flash/` | flash_kda, fused_recurrent_kda | Ling 3.1 Flash KDA 预编译单 kernel（ACLNN 交付） |
+| `pro/ling_3_1_flash/` | flash_kda, fused_recurrent_kda, mla_prolog_v3 | Ling 3.1 Flash KDA 预编译单 kernel（ACLNN 交付）与 MLA Prolog V3（PyPTO JIT） |
+| `pro/llada2/` | liger_cross_entropy_loss | Liger Cross Entropy Loss（Pro 实现，PyPTO JIT） |
 | `pro/glm/` | sparse_flash_mla | 稀疏 Flash MLA 前向（按稀疏索引聚合共享 KV，输出 BF16 out 与 FP32 LSE） |
 | `pro/experimental/` | conv2d, flex_attention | NCHW Conv2D 高性能实现、mask 契约驱动的 FlexAttention |
-| `pypto_pro/llada2/` | liger_cross_entropy_loss | Liger Cross Entropy Loss（Pro 实现） |
-| `pypto_pro/ling_3_1_flash/` | flash_kda, fused_recurrent_kda, mla_prolog_v3 | Ling 3.1 Flash KDA（flash / recurrent）与 MLA Prolog V3 |
-| `pypto_pro/experimental/ops_transformer/` | engram_forward, engram_backward, gate_kkt_kda, inversion_kda_cube, wy_kda_block, chunk_h_kda, chunk_o_kda, sparse_flash_mla_softmax_l1_norm | 实验性 Pro 算子（Engram、KDA、Sparse Flash MLA 等） |
+| `pro/experimental/ops_transformer/` | engram_forward, engram_backward, gate_kkt_kda, inversion_kda_cube, wy_kda_block, chunk_h_kda, chunk_o_kda, sparse_flash_mla_softmax_l1_norm | 实验性 Pro 算子（Engram、KDA、Sparse Flash MLA 等，PyPTO JIT） |
 | `pro/experimental/quant_bmm_mxfp8/` | quant_batch_matmul_mxfp8 | MXFP8 批量矩阵乘（融合可选 FP32 bias） |
 | `pro/experimental/quant_gemm_mxfp8/` | quant_matmul_mxfp8 | MXFP8 二维矩阵乘（split-K / A 常驻 / 滑动窗口） |
 

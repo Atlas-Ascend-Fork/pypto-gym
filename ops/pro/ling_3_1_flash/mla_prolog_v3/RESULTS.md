@@ -22,10 +22,10 @@
 从仓库根目录运行当前守门用例。设备编号通过 `TILE_FWK_DEVICE_ID` 指定。
 
 ```bash
-python -m pytest tests/ops/pypto_pro/ling_3_1_flash/mla_prolog_v3 --mode jit -q
+python -m pytest ops/pro/ling_3_1_flash/mla_prolog_v3/tests --mode jit -q
 ```
 
-[用例源码](../../../../tests/ops/pypto_pro/ling_3_1_flash/mla_prolog_v3/test_mla_prolog_v3.py) · [CPU golden](../../../../tests/ops/pypto_pro/ling_3_1_flash/mla_prolog_v3/mla_prolog_v3_golden.py)
+[用例源码](tests/test_mla_prolog_v3.py) · [CPU golden](tests/mla_prolog_v3_golden.py)
 
 ## 2 精度标准
 
@@ -70,29 +70,29 @@ python -m pytest tests/ops/pypto_pro/ling_3_1_flash/mla_prolog_v3 --mode jit -q
 | 8192 | KV/KR 下投影 1×3 切换点 | 3326.64 | 3320.16 |
 | 16384 | 长序列，七轮 | 6729.09 | 6887.03 |
 
-实测调用 [公开入口 `mla_prolog_v3`](mla_prolog_v3_impl.py#L1145)，计时对应 [设备主核 `mla_prolog_v3_kernel`](mla_prolog_v3_impl.py#L797)。
+实测调用 [公开入口 `mla_prolog_v3`](op_kernel/mla_prolog_v3_impl.py#L1145)，计时对应 [设备主核 `mla_prolog_v3_kernel`](op_kernel/mla_prolog_v3_impl.py#L797)。
 
 ### 3.2 关键性能优化
 
 #### 将 BF16 转换移入现有 VF
 
-两路 gamma 和 sin/cos 保持 BF16 传入 JIT，在 RMSNorm 和 RoPE 的 VF 内转为 FP32。Ascend950DT_9582 的 profiler 确认，连续输入每次调用省掉 4 个独立 Cast 任务，主核仍发射一次。 [VF 转换实现](mla_prolog_v3_impl.py#L217) · [公开入口](mla_prolog_v3_impl.py#L1145)
+两路 gamma 和 sin/cos 保持 BF16 传入 JIT，在 RMSNorm 和 RoPE 的 VF 内转为 FP32。Ascend950DT_9582 的 profiler 确认，连续输入每次调用省掉 4 个独立 Cast 任务，主核仍发射一次。 [VF 转换实现](op_kernel/mla_prolog_v3_impl.py#L217) · [公开入口](op_kernel/mla_prolog_v3_impl.py#L1145)
 
 #### 下投影按轮选择 N 合组
 
-CQ 和 KV/KR 下投影以 N64 为基础块。同一 Cube 任务合并相邻 N 块，在每个 K 子步用同一份 L0A 计算多个输出块，减少输入 X 的重复搬运。默认从 3 个 M 块起使用 CQ 1×3 和 KV/KR 1×2，T≥8192 时合组轮的 KV/KR 可用 1×3。小 T 和较短的尾轮保留独立 N64 任务，以维持任务并行度。T=2560 的 Ascend950DT 同卡实验中，固定 1×1 与自适应配置的主核中位数分别为 1238.96 µs 和 1115.00 µs，逐组中位降幅为 **9.96%**。 [下投影实现](mla_prolog_v3_impl.py#L376)
+CQ 和 KV/KR 下投影以 N64 为基础块。同一 Cube 任务合并相邻 N 块，在每个 K 子步用同一份 L0A 计算多个输出块，减少输入 X 的重复搬运。默认从 3 个 M 块起使用 CQ 1×3 和 KV/KR 1×2，T≥8192 时合组轮的 KV/KR 可用 1×3。小 T 和较短的尾轮保留独立 N64 任务，以维持任务并行度。T=2560 的 Ascend950DT 同卡实验中，固定 1×1 与自适应配置的主核中位数分别为 1238.96 µs 和 1115.00 µs，逐组中位降幅为 **9.96%**。 [下投影实现](op_kernel/mla_prolog_v3_impl.py#L376)
 
 #### 上投影分场景选择合组与搬运窗口
 
-默认上投影在 T≤64 使用单块，65≤T<1024 使用 1×2，T≥1024 使用 1×3。合组让相邻 N128 块共享归一化后的 CQ，并用两槽交替装入 K256 的 B 权重，在 Cube 计算当前窗口时预取下一窗。T=128 固定 B 预取和 K128 子步时，1×2 实验的主核中位数由 98.32 µs 降至 90.53 µs。大 T 基础块选型的同卡对照中，T=2560 由 1221.62 µs 降至 1026.41 µs。 [单块上投影](mla_prolog_v3_impl.py#L428) · [合组上投影](mla_prolog_v3_impl.py#L477)
+默认上投影在 T≤64 使用单块，65≤T<1024 使用 1×2，T≥1024 使用 1×3。合组让相邻 N128 块共享归一化后的 CQ，并用两槽交替装入 K256 的 B 权重，在 Cube 计算当前窗口时预取下一窗。T=128 固定 B 预取和 K128 子步时，1×2 实验的主核中位数由 98.32 µs 降至 90.53 µs。大 T 基础块选型的同卡对照中，T=2560 由 1221.62 µs 降至 1026.41 µs。 [单块上投影](op_kernel/mla_prolog_v3_impl.py#L428) · [合组上投影](op_kernel/mla_prolog_v3_impl.py#L477)
 
 #### 大 T 分批发布上投影与 QR 片上直传
 
-默认入口每完成 16 个 head 就发布一批结果，Vector 可以处理该批 RoPE，同时 Cube 继续算下一批。可选入口 `mla_prolog_v3_cv_qr` 将含 QR 的 FP32 结果通过 FIX 直传到同核组 AIV 的 UB，Vector 在片上消费并通过事件归还缓冲区。历史 Ascend950DT 配对实验覆盖 T=1024–8192，QR 直传使主核中位耗时下降 **3.22%–5.53%**。 [按 head 调度](mla_prolog_v3_impl.py#L621) · [QR 直传调度](mla_prolog_v3_impl.py#L711)
+默认入口每完成 16 个 head 就发布一批结果，Vector 可以处理该批 RoPE，同时 Cube 继续算下一批。可选入口 `mla_prolog_v3_cv_qr` 将含 QR 的 FP32 结果通过 FIX 直传到同核组 AIV 的 UB，Vector 在片上消费并通过事件归还缓冲区。历史 Ascend950DT 配对实验覆盖 T=1024–8192，QR 直传使主核中位耗时下降 **3.22%–5.53%**。 [按 head 调度](op_kernel/mla_prolog_v3_impl.py#L621) · [QR 直传调度](op_kernel/mla_prolog_v3_impl.py#L711)
 
 #### 长序列分轮复用 GM 工作区
 
-每轮最多处理 2560 行，CQ、KV/KR 和上投影临时张量按轮容量分配一次，轮间完成同步后复用。输入、公开输出和 cache 索引继续使用全局 token 行号。Ascend950PR 的整段版与分轮版对照中，T=16384 的 NPU 分配器峰值增量由 4.684 GiB 降至 2.638 GiB，主核中位数由 18.350 ms 降至 13.627 ms。耗时反映两版实现的整体差异。[工作区分配](mla_prolog_v3_impl.py#L1273)
+每轮最多处理 2560 行，CQ、KV/KR 和上投影临时张量按轮容量分配一次，轮间完成同步后复用。输入、公开输出和 cache 索引继续使用全局 token 行号。Ascend950PR 的整段版与分轮版对照中，T=16384 的 NPU 分配器峰值增量由 4.684 GiB 降至 2.638 GiB，主核中位数由 18.350 ms 降至 13.627 ms。耗时反映两版实现的整体差异。[工作区分配](op_kernel/mla_prolog_v3_impl.py#L1273)
 
 ### 3.3 理论评估对比
 
@@ -100,4 +100,4 @@ CQ 和 KV/KR 下投影以 N64 为基础块。同一 Cube 任务合并相邻 N �
 
 QR 直传保持这些矩阵乘不变。T=2560 满轮时，原路径写入 `2560×128×192×4 = 240 MiB` 的 FP32 上投影结果，RoPE 随后读取其中 `2560×128×64×4 = 80 MiB` 的 QR。直传省去这两项 GM 请求，保留 UK 所需的 BF16 写读及公开输出写回。字节量为逻辑请求，实际 HBM 流量需通过计数器验证。
 
-历史 T=2560 对照中，整核 AIC FIX 活动时间由 247.22 µs 降至 172.10 µs，AIV MTE2 由 180.62 µs 降至 66.69 µs，AIV MTE3 由 98.30 µs 降至 32.17 µs。流水活动区间可重叠，计数值不能相加作为可回收的主核时间。 [Cube 到 Vector 的 QR 交接](mla_prolog_v3_impl.py#L514)
+历史 T=2560 对照中，整核 AIC FIX 活动时间由 247.22 µs 降至 172.10 µs，AIV MTE2 由 180.62 µs 降至 66.69 µs，AIV MTE3 由 98.30 µs 降至 32.17 µs。流水活动区间可重叠，计数值不能相加作为可回收的主核时间。 [Cube 到 Vector 的 QR 交接](op_kernel/mla_prolog_v3_impl.py#L514)
