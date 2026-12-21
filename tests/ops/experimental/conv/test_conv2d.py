@@ -56,27 +56,33 @@ SPECS = [
 
 # Measured per-spec winner (structure A = weight-resident c_out-outer,
 # structure B = fmap-hoisted chunked residency), profiled with the CANN
-# profiler; see ops/pro/experimental/conv/RESULTS.md.
+# profiler; see ops/pro/experimental/conv/RESULTS.md. ``lh`` is the L1 window
+# row count (l1_h): chosen so that lh*out_w is a multiple of BM (no M padding)
+# and the L0C accumulators stay under ~128KiB. ``wr`` is weight_resident_steps:
+# leading c_in steps whose weights stay resident in L1 (the rest are streamed
+# per row group), letting case_018 use BN=64 although its full weight set
+# exceeds L1.
 TUNED_CONFIGS = {
-    'ConvPerf_001': {'tile': '[320, 16, 64]', 'chunk': 1, 'l1': None, 'resident': False, 'l0k': 48},
-    'ConvPerf_002': {'tile': '[160, 16, 64]', 'chunk': 1, 'l1': None, 'resident': False, 'l0k': 48},
-    'ConvPerf_003': {'tile': '[112, 16, 64]', 'chunk': 1, 'l1': None, 'resident': False},
-    'ConvPerf_004': {'tile': '[192, 64, 64]', 'chunk': 1, 'l1': None, 'resident': False},
-    'ConvPerf_005': {'tile': '[112, 16, 64]', 'chunk': 2, 'l1': None, 'resident': False},
-    'ConvPerf_006': {'tile': '[160, 16, 64]', 'chunk': 2, 'l1': None, 'resident': False, 'l0k': 48},
-    'ConvPerf_007': {'tile': '[192, 16, 64]', 'chunk': 2, 'l1': [1, 4], 'resident': False},
-    'ConvPerf_008': {'tile': '[112, 32, 64]', 'chunk': 2, 'l1': None, 'resident': False, 'l0k': 144},
-    'ConvPerf_009': {'tile': '[112, 16, 64]', 'chunk': 2, 'l1': None, 'resident': False},
-    'ConvPerf_010': {'tile': '[80, 64, 64]', 'chunk': 2, 'l1': None, 'resident': False},
-    'ConvPerf_011': {'tile': '[112, 32, 64]', 'chunk': 2, 'l1': [1, 2], 'resident': False, 'l0k': 144},
-    'ConvPerf_012': {'tile': '[112, 32, 64]', 'chunk': 1, 'l1': [1, 2], 'resident': False, 'l0k': 144},
-    'ConvPerf_013': {'tile': '[80, 64, 64]', 'chunk': 2, 'l1': None, 'resident': False},
-    'ConvPerf_014': {'tile': '[64, 16, 64]', 'chunk': 1, 'l1': [1, 2], 'resident': False},
-    'ConvPerf_015': {'tile': '[64, 16, 64]', 'chunk': 1, 'l1': None, 'resident': False},
-    'ConvPerf_016': {'tile': '[112, 128, 64]', 'chunk': 2, 'l1': None, 'resident': False},
-    'ConvPerf_017': {'tile': '[64, 16, 64]', 'chunk': 1, 'l1': [1, 2], 'resident': False},
-    'ConvPerf_018': {'tile': '[48, 64, 32]', 'chunk': 1, 'l1': [1, 2], 'resident': False, 'l0k': 288},
-    'ConvPerf_019': {'tile': '[112, 128, 64]', 'chunk': 4, 'l1': None, 'resident': False},
+    'ConvPerf_001': {'tile': '[320, 16, 64]', 'chunk': 1, 'l1': None, 'resident': False, 'l0k': 48, 'lh': 2},
+    'ConvPerf_002': {'tile': '[320, 16, 64]', 'chunk': 1, 'l1': None, 'resident': False, 'l0k': 48, 'lh': 6},
+    'ConvPerf_003': {'tile': '[320, 16, 64]', 'chunk': 1, 'l1': None, 'resident': False, 'l0k': 48, 'lh': 6},
+    'ConvPerf_004': {'tile': '[320, 64, 64]', 'chunk': 1, 'l1': None, 'resident': False, 'l0k': 32, 'lh': 2},
+    'ConvPerf_005': {'tile': '[160, 32, 64]', 'chunk': 2, 'l1': None, 'resident': False, 'l0k': 96, 'lh': 3},
+    'ConvPerf_006': {'tile': '[320, 16, 64]', 'chunk': 1, 'l1': None, 'resident': False, 'l0k': 48, 'lh': 6},
+    'ConvPerf_007': {'tile': '[160, 64, 64]', 'chunk': 2, 'l1': None, 'resident': False, 'l0k': 64, 'lh': 2},
+    'ConvPerf_008': {'tile': '[80, 16, 64]', 'chunk': 2, 'l1': None, 'resident': False, 'l0k': 144, 'lh': 3},
+    'ConvPerf_009': {'tile': '[80, 16, 64]', 'chunk': 2, 'l1': None, 'resident': False, 'l0k': 144, 'lh': 3},
+    'ConvPerf_010': {'tile': '[80, 128, 64]', 'chunk': 2, 'l1': None, 'resident': False, 'lh': 2},
+    'ConvPerf_011': {'tile': '[96, 16, 64]', 'chunk': 2, 'l1': None, 'resident': False, 'l0k': 144, 'lh': 6},
+    'ConvPerf_012': {'tile': '[96, 32, 64]', 'chunk': 1, 'l1': None, 'resident': False, 'l0k': 144, 'lh': 6},
+    'ConvPerf_013': {'tile': '[80, 128, 64]', 'chunk': 2, 'l1': None, 'resident': False, 'lh': 4},
+    'ConvPerf_014': {'tile': '[80, 16, 64]', 'chunk': 1, 'l1': None, 'resident': False, 'l0k': 144, 'lh': 6},
+    'ConvPerf_015': {'tile': '[80, 16, 64]', 'chunk': 1, 'l1': None, 'resident': False, 'l0k': 144, 'lh': 6},
+    'ConvPerf_016': {'tile': '[112, 128, 64]', 'chunk': 2, 'l1': None, 'resident': False, 'lh': 2},
+    'ConvPerf_017': {'tile': '[112, 32, 64]', 'chunk': 1, 'l1': None, 'resident': False, 'l0k': 144, 'lh': 14},
+    'ConvPerf_018': {'tile': '[112, 32, 64]', 'chunk': 1, 'l1': None, 'resident': False, 'l0k': 144, 'lh': 11,
+                     'wr': 3},
+    'ConvPerf_019': {'tile': '[80, 128, 64]', 'chunk': 1, 'l1': None, 'resident': False, 'lh': 6},
 }
 
 pytestmark = pytest.mark.soc("950")
@@ -99,9 +105,11 @@ def _run_case(spec):
            "import sys, json; sys.path.insert(0, {op_kernel!r}); "
            "from conv2d import run_case; "
            "run_case(0, json.loads(sys.argv[1]), c_out_chunk={chunk}, "
-           "weight_l0_resident={resident}, l1_shape={l1}, l0_k={l0k})".format(
+           "weight_l0_resident={resident}, l1_shape={l1}, l0_k={l0k}, l1_h={lh}, "
+           "weight_resident_steps={wr})".format(
                op_kernel=str(_KERNEL), chunk=tuned["chunk"],
-               resident=tuned["resident"], l1=tuned["l1"], l0k=tuned.get("l0k")),
+               resident=tuned["resident"], l1=tuned["l1"], l0k=tuned.get("l0k"),
+               lh=tuned.get("lh", 1), wr=tuned.get("wr")),
            json.dumps(case)]
     env = dict(os.environ)
     env.setdefault("TILE_FWK_DEVICE_ID", "0")

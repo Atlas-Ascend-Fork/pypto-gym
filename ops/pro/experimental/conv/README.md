@@ -33,7 +33,9 @@ def make_conv2d_kernel(conv_params: ConvParams, *, double_buffer: bool = True,
                        c_out_chunk: int | None = None,        # c_out 分片大小（None=全部分片）
                        weight_l0_resident: bool = False,      # L0B 权重驻留（实测无收益，保留开关）
                        l1_shape: int[2] | None = None,        # [L1_M, L1_K] L1 级复用
-                       l0_k: int | None = None) -> conv2d_pypto_pro   # K_L0 步长（默认=BK*KH*KW）
+                       l0_k: int | None = None,               # K_L0 步长（默认=BK*KH*KW）
+                       l1_h: int = 1,                       # 每个 L1 窗口覆盖的输出行数
+                       weight_resident_steps: int | None = None)  # 驻留 L1 的前导 c_in 步数（None=全部）
 conv2d_pypto_pro[core_num](input_tensor, weights, output_tensor)
 ```
 
@@ -46,7 +48,9 @@ conv2d_pypto_pro[core_num](input_tensor, weights, output_tensor)
 | `groups == 1` | kernel 断言，分组卷积未实现 |
 | `BM % 16 == 0`、`BK % 16 == 0`、`BN % 16 == 0` | fractal 几何（C0=16） |
 | L0/L1 双缓冲容量（见 DESIGN.md 地址表） | kernel 断言：L0A/L0B 各 `<= 64KiB`（双槽）、L0C `<= 256KiB`（双槽）、L1 总量 `<= 512KiB` |
-| `DKH < H` | H 窗口必须能 clamp 出合法加载起点；`W_win > W` 已由 min-window 覆盖（不再拒绝） |
+| `DKH + (l1_h-1)·SH < H` | H 窗口必须能 clamp 出合法加载起点；`W_win > W` 已由 min-window 覆盖（不再拒绝） |
+| `l1_h == 1` 或 `BM·L1_M ≥ out_w` | 多行 L1 窗口只在全行宽 tile 下有效（M 块按 `l1_h·out_w` 展平） |
+| `weight_resident_steps == None` 或 `c_out_chunk == 1` 且未开 `weight_l0_resident` | 流式权重槽按 step 乒乓，要求 chunk=1（kernel 断言） |
 
 ## 高性能指导
 
@@ -56,13 +60,14 @@ conv2d_pypto_pro[core_num](input_tensor, weights, output_tensor)
 
 1. **`BK`：k1 规格 64/128、k3 规格 16 或 32**（1×1 卷积 K_L0=BK 不挤压 L0，可安全放大，实测 −32~70%；k3 放大须配合 `l0_k` 切分绕开 dst 限制与设备崩溃，`C_in % 16 == 0` 前提）。
 2. **`BM`：≥ out_w 的最小 16 倍数（全行宽 tile）**。W 不切分使 w0 迭代归一（消除每 tile 的 img2col/cursor/发射开销，大 out_w 规格实测最高 −29%）；`BM > W_in` 由 min-window 自动覆盖（窗口 clamp 到输入行宽）。BM 上限由 `BM·k_l0 ≤ 16384`（LOAD3D dst）与 L0A 容量约束。
-3. **`BN`：{64, 32, 16, 128} 中能整除 C_out 且满足 L0B 容量的最大值**（双缓冲 `k_l0·BN·4 ≤ 64KiB`）。BN 大使 c_out_tiles 与写出次数减少。
+3. **`BN`：{64, 128, 32} 中能整除 C_out 且满足 L0B/L1 容量的最大值**（双缓冲 `k_l0·BN·4 ≤ 64KiB`；权重驻留 `C_in·KH·KW·BN·chunk·2 ≤ 512KiB`）。BN≤32 时 cube 有效算力实测下降约 1.7 倍；L1 放不下 BN=64 的完整权重时，用 `weight_resident_steps` 让前导若干步驻留、其余按行组流式重载（case_018：BN 32→64，−30%）。
 4. **`l0_k`：BK>16 时启用**，把 K_L0 与 BK 解耦（如 BK64+l0k=288、BK32+l0k=144），解锁 BM 并绕开设备崩溃；`l0_k` 须整除 `BK·KH·KW`。
 5. **`l1_shape=[L1_M, L1_K]`**：L1_K 分组使 fmap MTE2 流量 ÷L1_K（实测最高 −35%）；L1_M 空间复用受 `l1_m×l1_k` 联用限制（见 RESULTS）。
 6. **`c_out_chunk`：L1 预算内尽量大**（权重驻立 `C_in×chunk×K_L1·BN·2 ≤ 512KiB`），分片越大每核权重预载次数越少；N 维网格下分片数与核数整除配平。
-7. **核数 `min(32, c_out_chunks × group_size)`**：N 维网格自动满载，零尾差。
-8. **验证一律用 CANN profiler 的 kernel 设备耗时**（`torch_npu.profiler` Level1 + `PipeUtilization`，读 `op_summary*.csv` 的 `Task Duration` 与 `aic_*` 列）；wall 口径含百微秒级 host 启动开销，不可用于小 shape 对比。设备测时抖动可达 10×，须取多轮中位/最小值。
-9. **残差与边界**：19 规格性能比例（torch/本算子）0.30~1.27，两个规格已超越 torch、一个逼近；bound 分布 MTE2 主导、部分规格翻转为 CUBE；M 跨行展平需框架侧支持（详见 RESULTS）。
+7. **`l1_h`：多行 L1 窗口**（全行宽 tile 下）。一次 GM→L1 载入覆盖 `l1_h` 个输出行，相邻行共享重叠的输入行（k3s1 下 fmap MTE2 流量 ÷ `1+2/l1_h`）；M 块在 `l1_h·out_w` 上展平，不再按输出行补齐到 16 行。取使 `l1_h·out_w % BM == 0` 且 `l1_h·out_w·BN·chunk·4 ≤ 128KiB`（L0C 累加器）的最大值；1×1 规格收益最大（实测 −13%~−45%）。
+8. **核数 `min(32, c_out_chunks × group_size)`**：N 维网格自动满载，零尾差。
+9. **验证一律用 CANN profiler 的 kernel 设备耗时**（`torch_npu.profiler` Level1 + `PipeUtilization`，读 `op_summary*.csv` 的 `Task Duration` 与 `aic_*` 列）；wall 口径含百微秒级 host 启动开销，不可用于小 shape 对比。设备测时抖动可达 10×，须取多轮中位/最小值。
+10. **残差与边界**：19 规格性能比例（torch/本算子，torch 取 12-11 三次采集中位、case_001/004 含 12-14 复测取五次中位）0.84~1.84，17 个规格 ≥ 1.0；未达标的 2 个：case_012 的 cube 占比已达 0.79，case_016 为 1×1 小规格（MTE2/FixPipe 主导），详见 RESULTS。
 
 接口语义细节（`Img2ColConfig` 的编译期/运行时字段划分、`pos_m/pos_k` 语义）以 pto 仓 `python/pypto_pro/language/_api.py` 与 `python/pypto_pro/ir/op/block_ops.py` 的注释为准。
 
