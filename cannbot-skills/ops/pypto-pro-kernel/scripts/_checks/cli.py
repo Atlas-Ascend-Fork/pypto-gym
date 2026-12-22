@@ -681,6 +681,76 @@ def _query_filters(raw):
     return value
 
 
+GLOBAL_ROOT_OPTIONS = ("--cards-root", "--examples-root", "--pypto-root")
+RUN_VALUE_OPTIONS = ("--source", "--native-spec", "--format", "--feedback-file")
+
+
+def _misplaced_global_options(
+    unexpected: list[str], command: str | None
+) -> list[str]:
+    """Return global root options wrongly placed after a subcommand."""
+    if not command:
+        return []
+    found: list[str] = []
+    for value in unexpected:
+        name = value.split("=", 1)[0]
+        if name in GLOBAL_ROOT_OPTIONS and name not in found:
+            found.append(name)
+    return found
+
+
+def _misplaced_run_global_options(argv: list[str]) -> list[str]:
+    """Return global root options misplaced in run before `--` or the command.
+
+    `run` accepts a REMAINDER positional, so an unknown global option followed
+    by its separate value can start the remainder and hide the required
+    `--source` check. Detect that layout before argparse exits early, while
+    leaving everything after `--` or after the child command untouched.
+    """
+    index = 0
+    while index < len(argv):
+        token = argv[index]
+        name, separator, _ = token.partition("=")
+        if name in GLOBAL_ROOT_OPTIONS:
+            index += 1 if separator else 2
+            continue
+        if token.startswith("-"):
+            return []
+        break
+    if index >= len(argv) or argv[index] != "run":
+        return []
+    index += 1
+    found: list[str] = []
+    while index < len(argv):
+        token = argv[index]
+        if token == "--":
+            break
+        name, separator, _ = token.partition("=")
+        if name in GLOBAL_ROOT_OPTIONS:
+            if name not in found:
+                found.append(name)
+            index += 1 if separator else 2
+            continue
+        if name in RUN_VALUE_OPTIONS:
+            index += 1 if separator else 2
+            continue
+        if token.startswith("-"):
+            index += 1
+            continue
+        break
+    return found
+
+
+def _misplaced_global_message(misplaced: list[str], command: str) -> str:
+    example = f"check.py {misplaced[0]} <value> {command} ..."
+    return (
+        "\n请把全局参数放在子命令之前："
+        + "、".join(misplaced)
+        + f" 属于全局参数，应写在子命令 {command!r} 之前。"
+        + f"例如：{example}"
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="check.py",
@@ -994,10 +1064,21 @@ def main(argv: list[str] | None = None) -> int:
         "srcrefs",
         help="Reconcile source-line references in docs (report; may include false positives)",
     )
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    misplaced_run = _misplaced_run_global_options(raw_argv)
+    if misplaced_run:
+        parser.error(
+            "unrecognized arguments: "
+            + " ".join(misplaced_run)
+            + _misplaced_global_message(misplaced_run, "run")
+        )
     args, unexpected = parser.parse_known_args(argv)
     if unexpected:
         message = "unrecognized arguments: " + " ".join(unexpected)
-        if (
+        misplaced = _misplaced_global_options(unexpected, args.command)
+        if misplaced:
+            message += _misplaced_global_message(misplaced, args.command)
+        elif (
             args.command == "search"
             and args.pattern
             and all(not value.startswith("-") for value in unexpected)

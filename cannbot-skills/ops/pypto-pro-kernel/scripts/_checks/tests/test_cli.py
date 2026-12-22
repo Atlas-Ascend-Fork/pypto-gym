@@ -235,3 +235,70 @@ def test_relocation_preserves_verified_source_reference_waivers(bundle, tmp_path
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert f"{len(VERIFIED)} 处按 `VERIFIED` 手核放行" in result.stdout
+
+
+def test_global_option_before_subcommand_is_accepted(tmp_path):
+    source = tmp_path / "probe.py"
+    source.write_text("def run():\n    return 1\n")
+    result = run(ENTRY, "--pypto-root", tmp_path, "rules", source, cwd=tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "放在子命令之前" not in result.stderr
+
+
+@pytest.mark.parametrize(
+    "flag", ["--pypto-root", "--examples-root", "--cards-root"]
+)
+def test_global_option_after_subcommand_reports_correct_position(tmp_path, flag):
+    source = tmp_path / "probe.py"
+    source.write_text("def run():\n    return 1\n")
+    result = run(ENTRY, "rules", source, flag, tmp_path, cwd=tmp_path)
+    assert result.returncode == 2, result.stdout + result.stderr
+    assert "usage: check.py" in result.stderr
+    assert "unrecognized arguments" in result.stderr
+    assert "请把全局参数放在子命令之前" in result.stderr
+    assert flag in result.stderr
+    assert f"check.py {flag} <value> rules" in result.stderr
+
+
+def test_run_reports_global_option_misplaced_before_source(tmp_path):
+    source = tmp_path / "probe.py"
+    source.write_text("def run():\n    return 1\n")
+    result = run(
+        ENTRY,
+        "run",
+        "--pypto-root",
+        tmp_path,
+        "--source",
+        source,
+        "--",
+        sys.executable,
+        "-c",
+        "from pathlib import Path; Path('started').touch()",
+        cwd=tmp_path,
+    )
+    assert result.returncode == 2, result.stdout + result.stderr
+    assert "usage: check.py" in result.stderr
+    assert "unrecognized arguments: --pypto-root" in result.stderr
+    assert "请把全局参数放在子命令之前" in result.stderr
+    assert "check.py --pypto-root <value> run" in result.stderr
+    assert not (tmp_path / "started").exists()
+
+
+def test_run_forwards_global_like_option_after_separator(tmp_path):
+    source = tmp_path / "probe.py"
+    source.write_text("def run():\n    return 1\n")
+    result = run(
+        ENTRY,
+        "run",
+        "--source",
+        source,
+        "--",
+        sys.executable,
+        "-c",
+        "import sys; print(sys.argv[1:])",
+        "--pypto-root",
+        tmp_path,
+        cwd=tmp_path,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert f"['--pypto-root', {str(tmp_path)!r}]" in result.stdout
