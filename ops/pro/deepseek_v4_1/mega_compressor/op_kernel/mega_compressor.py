@@ -20,23 +20,27 @@ from pypto_pro.runtime.tilingkey import TilingKeyField
 
 H = 5120
 D = 512
+INV_D = 1.0 / D
 FP32 = pl.DT_FP32
 BF16 = pl.DT_BF16
 INT32 = pl.DT_INT32
 LANES = 64
 CHUNKS = D // LANES
 DEPTH = 2
+GATE_ROWS = 16
+GATE_COLS = 32
+GATE_PANEL = 1024
 
 
 class CompressorKey:
     """The two projection schedules share the same data and state contract."""
 
-    SMALL = (16, 512, 512)
+    SMALL = (32, 16, 1024)
     LARGE = (128, 256, 128)
 
-    Tile = TilingKeyField(bits=1, values=[16, 128])
-    Panel = TilingKeyField(bits=1, values=[512, 256])
-    Step = TilingKeyField(bits=1, values=[512, 128])
+    Tile = TilingKeyField(bits=1, values=[32, 128])
+    Width = TilingKeyField(bits=1, values=[16, 256])
+    Panel = TilingKeyField(bits=1, values=[1024, 128])
     Ratio = TilingKeyField(bits=1, values=[1, 2])
     Norm = TilingKeyField(bits=1, values=[0, 1])
 
@@ -49,71 +53,69 @@ class CompressorKey:
 if TYPE_CHECKING:
     Tile: int = 0
     Panel: int = 0
-    Step: int = 0
+    Width: int = 0
     Ratio: int = 0
     Norm: int = 0
 
 
 @pl.vector_function
-def _rms_norm(pool, gamma, out, total, inv_d, eps):
-    """Finish the row reduction and normalize the rounded BF16 values stored in UB."""
-    preg = vf.create_mask(pattern=pl.MaskPattern.ALL, dtype=FP32)
-    preg16 = vf.create_mask(pattern=pl.MaskPattern.ALL, dtype=BF16)
-    s = vf.reduce_sum(total, preg)
-    sb = vf.full(s, preg)
-    mean_square = vf.muls(sb, inv_d, preg)
-    var = vf.adds(mean_square, eps, preg)
-    one = vf.full(1.0, preg, dtype=FP32)
-    rms = vf.sqrt(var, preg)
-    scale = vf.div(one, rms, preg)
+def _rms_norm(out, gamma, sums, count, eps):
+    """Compute all inverse RMS values of a row block with one vector sqrt."""
+    p = vf.create_mask(pattern=pl.MaskPattern.ALL, dtype=FP32)
+    p16 = vf.create_mask(pattern=pl.MaskPattern.ALL, dtype=BF16)
+    active = vf.update_mask(count, dtype=FP32)
     vf.mem_bar(mode=pl.MemBarMode.VST_VLD)
-    for c in pl.range(CHUNKS):
-        v = vf.load_align(pool, [0, c * LANES], dist=pl.LoadDist.UNPK_B16)
-        vf32 = vf.astype(v, preg, dtype=FP32, layout=pl.CastLayout.ZERO)
-        g = vf.load_align(gamma, [0, c * LANES], dist=pl.LoadDist.UNPK_B16)
-        gf = vf.astype(g, preg, dtype=FP32, layout=pl.CastLayout.ZERO)
-        normalized = vf.mul(vf32, scale, preg)
-        r = vf.mul(normalized, gf, preg)
-        rb = vf.astype(r, preg, dtype=BF16, layout=pl.CastLayout.ZERO)
-        vf.store_align(out, rb, preg16, [0, c * LANES], dist=pl.StoreDist.PACK_B32)
+    square = vf.load_align(sums, [0, 0])
+    var = vf.adds(vf.muls(square, INV_D, active), eps, active)
+    scale = vf.div(vf.full(1.0, p, dtype=FP32), vf.sqrt(var, active), active)
+    vf.store_align(sums, scale, active, [0, 0])
+    vf.mem_bar(mode=pl.MemBarMode.VST_VLD)
+    for row in pl.range(count):
+        inv = vf.load_align(sums, row, dist=pl.LoadDist.BRC_B32)
+        for c in pl.range(CHUNKS):
+            v = vf.load_align(out, [row, c * LANES], dist=pl.LoadDist.UNPK_B16)
+            x = vf.astype(v, p, dtype=FP32, layout=pl.CastLayout.ZERO)
+            g = vf.load_align(gamma, [0, c * LANES], dist=pl.LoadDist.UNPK_B16)
+            weight = vf.astype(g, p, dtype=FP32, layout=pl.CastLayout.ZERO)
+            r = vf.mul(vf.mul(x, inv, p), weight, p)
+            rb = vf.astype(r, p, dtype=BF16, layout=pl.CastLayout.ZERO)
+            vf.store_align(out, rb, p16, [row, c * LANES], dist=pl.StoreDist.PACK_B32)
 
 
 @pl.vector_function
-def _pool_row(kv0, kv1, sc0, sc1, gamma, pool, out, inv_d, eps):
-    """Ratio and Norm are tiling constants. Only the selected path is emitted."""
-    preg = vf.create_mask(pattern=pl.MaskPattern.ALL, dtype=FP32)
-    preg16 = vf.create_mask(pattern=pl.MaskPattern.ALL, dtype=BF16)
-    if Norm:
-        total = vf.full(0.0, preg, dtype=FP32)
-    for c in pl.range(CHUNKS):
-        k0 = vf.load_align(kv0, [0, c * LANES])
-        if Ratio == 2:
-            k1 = vf.load_align(kv1, [0, c * LANES])
-            s0 = vf.load_align(sc0, [0, c * LANES])
-            s1 = vf.load_align(sc1, [0, c * LANES])
-            m = vf.max(s0, s1, preg)
-            shift0 = vf.sub(s0, m, preg)
-            e0 = vf.exp(shift0, preg)
-            shift1 = vf.sub(s1, m, preg)
-            e1 = vf.exp(shift1, preg)
-            den = vf.add(e0, e1, preg)
-            w0 = vf.div(e0, den, preg)
-            w1 = vf.div(e1, den, preg)
-            part0 = vf.mul(w0, k0, preg)
-            part1 = vf.mul(w1, k1, preg)
-            val = vf.add(part0, part1, preg)
-        else:
-            val = k0
-        b = vf.astype(val, preg, dtype=BF16, layout=pl.CastLayout.ZERO)
+def _pool_rows(first, second, gamma, sums, out, count, offset, eps):
+    """A history pair has separate sources. Otherwise both rows live in a single UB block."""
+    p = vf.create_mask(pattern=pl.MaskPattern.ALL, dtype=FP32)
+    p16 = vf.create_mask(pattern=pl.MaskPattern.ALL, dtype=BF16)
+    single = vf.update_mask(1, dtype=FP32)
+    for row in pl.range(count):
         if Norm:
-            vf.store_align(pool, b, preg16, [0, c * LANES], dist=pl.StoreDist.PACK_B32)
-            valf = vf.astype(b, preg, dtype=FP32, layout=pl.CastLayout.ZERO)
-            square = vf.mul(valf, valf, preg)
-            total = vf.add(total, square, preg)
-        else:
-            vf.store_align(out, b, preg16, [0, c * LANES], dist=pl.StoreDist.PACK_B32)
+            total = vf.full(0.0, p, dtype=FP32)
+        for c in pl.range(CHUNKS):
+            k0 = vf.load_align(first, [row * Ratio, c * LANES])
+            if Ratio == 2:
+                k1 = vf.load_align(second, [row * Ratio + offset, c * LANES])
+                s0 = vf.load_align(first, [row * Ratio, D + c * LANES])
+                s1 = vf.load_align(second, [row * Ratio + offset, D + c * LANES])
+                weight = vf.exp_sub(vf.min(s0, s1, p), vf.max(s0, s1, p), p)
+                wins = vf.ge(s0, s1, p)
+                high = vf.select(k0, k1, wins)
+                low = vf.select(k1, k0, wins)
+                # Scale before summing so even large, same-sign values stay in FP32 range.
+                inv = vf.div(vf.full(1.0, p, dtype=FP32), vf.adds(weight, 1.0, p), p)
+                val = vf.add(vf.mul(inv, high, p), vf.mul(vf.mul(weight, inv, p), low, p), p)
+            else:
+                val = k0
+            b = vf.astype(val, p, dtype=BF16, layout=pl.CastLayout.ZERO)
+            vf.store_align(out, b, p16, [row, c * LANES], dist=pl.StoreDist.PACK_B32)
+            if Norm:
+                rounded = vf.astype(b, p, dtype=FP32, layout=pl.CastLayout.ZERO)
+                total = vf.add(total, vf.mul(rounded, rounded, p), p)
+        if Norm:
+            square = vf.reduce_sum(total, p)
+            vf.store_align(sums, square, single, row, dist=pl.StoreDist.FIRST_ELEMENT_B32)
     if Norm:
-        _rms_norm(pool, gamma, out, total, inv_d, eps)
+        _rms_norm(out, gamma, sums, count, eps)
 
 
 @pl.vector_function
@@ -125,88 +127,147 @@ def _zero_row(out):
 
 
 def _cube_buffers():
-    # Each BF16 panel group owns both slots. The bases include the full group depth.
-    span = DEPTH * Tile * Panel * 2
+    # A has Tile rows, each transposed weight has Width columns. Reserve all L1 slots.
+    depth = 3 if Tile == 128 else 4
+    step = Panel // 2
+    a_span = depth * Tile * Panel * 2
+    b_span = depth * Width * Panel * 2
     a_type = pl.TileType(shape=[Tile, Panel], dtype=BF16, target_memory=pl.MemorySpace.Mat)
-    b_type = pl.TileType(shape=[Panel, Tile], dtype=BF16, target_memory=pl.MemorySpace.Mat, layout=pl.ZN)
+    b_type = pl.TileType(shape=[Panel, Width], dtype=BF16, target_memory=pl.MemorySpace.Mat, layout=pl.ZN)
     left = pl.TileType(
-        shape=[Tile, Step], dtype=BF16, target_memory=pl.MemorySpace.Left, layout=pl.NZ, compact=1
+        shape=[Tile, step], dtype=BF16, target_memory=pl.MemorySpace.Left, layout=pl.NZ, compact=1
     )
     right = pl.TileType(
-        shape=[Step, Tile], dtype=BF16, target_memory=pl.MemorySpace.Right, layout=pl.ZN, compact=1
+        shape=[step, Width], dtype=BF16, target_memory=pl.MemorySpace.Right, layout=pl.ZN, compact=1
     )
-    acc = pl.TileType(shape=[Tile, Tile], dtype=FP32, target_memory=pl.MemorySpace.Acc, compact=1)
+    acc = pl.TileType(shape=[Tile, Width], dtype=FP32, target_memory=pl.MemorySpace.Acc, compact=1)
     return pl.make_tuple(
-        a=pl.make_tile_group(type=a_type, addrs=0, mutex_ids="auto", depth=DEPTH),
-        kv=pl.make_tile_group(type=b_type, addrs=span, mutex_ids="auto", depth=DEPTH),
-        gate=pl.make_tile_group(type=b_type, addrs=2 * span, mutex_ids="auto", depth=DEPTH),
-        left=pl.make_tile_group(type=left, addrs=0, mutex_ids="auto", depth=DEPTH),
-        right=pl.make_tile_group(type=right, addrs=0, mutex_ids="auto", depth=DEPTH),
+        panel=Panel,
+        width=Width,
+        base_col=0,
+        a=pl.make_tile_group(type=a_type, addrs=0, mutex_ids="auto", depth=depth),
+        kv=pl.make_tile_group(type=b_type, addrs=a_span, mutex_ids="auto", depth=depth),
+        gate=pl.make_tile_group(type=b_type, addrs=a_span + b_span, mutex_ids="auto", depth=depth),
+        left=pl.make_tile_group(type=left, addrs=0, mutex_ids="auto", depth=4 if Tile == 128 else DEPTH),
+        right=pl.make_tile_group(type=right, addrs=0, mutex_ids="auto", depth=DEPTH if Tile == 128 else 4),
         key_acc=pl.make_tile_group(type=acc, addrs=0, mutex_ids="auto", depth=1),
-        gate_acc=pl.make_tile_group(type=acc, addrs=4 * Tile * Tile, mutex_ids="auto", depth=1),
+        gate_acc=pl.make_tile_group(type=acc, addrs=4 * Tile * Width, mutex_ids="auto", depth=1),
     )
 
 
-def _project_panel(data, buf, row, col, rows, k):
-    # The same L0A fragment feeds the KV and gate products at each K step.
-    a = buf.a.next()
-    wk = buf.kv.next()
-    wg = buf.gate.next()
-    pl.set_validshape(a, [rows, Panel])
-    pl.load(a, data.x, [row, k])
-    pl.load(wk, data.wkv, [col, k], order=[1, 0])
-    pl.load(wg, data.wgate, [col, k], order=[1, 0])
-    kv = buf.key_acc.current()
-    gate = buf.gate_acc.current()
-    for kk in pl.range(0, Panel, Step):
-        left = buf.left.next()
-        rk = buf.right.next()
+def _accumulate(acc, left, right, k, step):
+    if k == 0:
+        pl.matmul(acc, left, right, phase=pl.AccPhase.Partial)
+    elif k == H - step:
+        pl.matmul_acc(acc, acc, left, right, phase=pl.AccPhase.Final)
+    else:
+        pl.matmul_acc(acc, acc, left, right, phase=pl.AccPhase.Partial)
+
+
+def _multiply_panel(buf, rows, k, offset, paired):
+    left = buf.left.next()
+    rk = buf.right.next()
+    step = buf.panel // 2
+    pl.set_validshape(left, [rows, step])
+    pl.move(left, buf.a.current(), [0, offset])
+    pl.move(rk, buf.kv.current(), [offset, 0])
+    _accumulate(buf.key_acc.current(), left, rk, k + offset, step)
+    if paired:
         rg = buf.right.next()
-        pl.set_validshape(left, [rows, Step])
-        pl.move(left, a, [0, kk])
-        pl.move(rk, wk, [kk, 0])
-        pl.move(rg, wg, [kk, 0])
-        if k == 0 and kk == 0:
-            pl.matmul(kv, left, rk)
-            pl.matmul(gate, left, rg)
-        else:
-            pl.matmul_acc(kv, kv, left, rk)
-            pl.matmul_acc(gate, gate, left, rg)
+        pl.move(rg, buf.gate.current(), [offset, 0])
+        _accumulate(buf.gate_acc.current(), left, rg, k + offset, step)
+
+
+def _load_weight(tile, weight, col, k):
+    # Favor the X panels shared across cores over the streaming weight tiles.
+    if Tile == 32:
+        pl.load(tile, weight, [col, k], order=[1, 0], l2_cache_mode=pl.TLoadL2Hint.NotAllocKeep)
+    else:
+        pl.load(tile, weight, [col, k], order=[1, 0])
+
+
+def _project_tile(data, buf, row, col, rows, paired):
+    kv = buf.key_acc.current()
+    pl.set_validshape(kv, [rows, buf.width])
+    if paired:
+        gate = buf.gate_acc.current()
+        pl.set_validshape(gate, [rows, buf.width])
+    # Both L0 steps reuse the same L1 panel. KV and gate also share L0A.
+    for k in pl.range(0, H, buf.panel):
+        a = buf.a.next()
+        wk = buf.kv.next()
+        pl.set_validshape(a, [rows, buf.panel])
+        pl.load(a, data.x, [row, k])
+        _load_weight(wk, data.wkv, col, k)
+        if paired:
+            _load_weight(buf.gate.next(), data.wgate, col, k)
+        _multiply_panel(buf, rows, k, 0, paired)
+        _multiply_panel(buf, rows, k, buf.panel // 2, paired)
+    pl.store(data.proj, kv, [row, buf.base_col + col], phase=pl.STPhase.Final)
+    if paired:
+        pl.store(data.proj, gate, [row, D + col], phase=pl.STPhase.Final)
+
+
+def _gate_tail(data, buf):
+    """Distribute only the live gate rows across narrow N tiles after the KV projection."""
+    # Reuse L1, L0A/B and L0C in place. Drain the wide tiles before changing the views.
+    pl.system.bar_all()
+    tail = pl.make_tuple(
+        panel=GATE_PANEL,
+        width=GATE_COLS,
+        base_col=D,
+        a=pl.reinterpret(buf.a, shape=[GATE_ROWS, GATE_PANEL]),
+        kv=pl.reinterpret(buf.kv, shape=[GATE_PANEL, GATE_COLS], layout=pl.ZN),
+        left=pl.reinterpret(buf.left, shape=[GATE_ROWS, GATE_PANEL // 2]),
+        right=pl.reinterpret(buf.right, shape=[GATE_PANEL // 2, GATE_COLS]),
+        key_acc=pl.reinterpret(buf.key_acc, shape=[GATE_ROWS, GATE_COLS]),
+    )
+    inputs = pl.make_tuple(x=data.x, wkv=data.wgate, proj=data.proj)
+    columns = D // GATE_COLS
+    batches = data.x.shape[0] // data.seq
+    for task in pl.range(pl.get_block_idx(), batches * columns, pl.get_block_num()):
+        row = (task // columns + 1) * data.seq - data.slots
+        col = (task % columns) * GATE_COLS
+        _project_tile(inputs, tail, row, col, data.slots, False)
 
 
 def _project(data):
     buf = _cube_buffers()
     total = data.x.shape[0]
     tiles = (total + Tile - 1) // Tile
-    columns = D // Tile
+    columns = D // Width
+    # Only fixed-length BSH requests have a known ring suffix before projection.
+    can_skip_gate = Ratio == 1 and Tile == 128 and data.seq > 0 and data.has_used == 0
+    split_gate = can_skip_gate and data.seq >= Tile and data.slots <= GATE_ROWS
     for task in pl.range(pl.get_block_idx(), tiles * columns, pl.get_block_num()):
         row = (task // columns) * Tile
-        col = (task % columns) * Tile
+        col = (task % columns) * Width
         rows = pl.min(Tile, total - row)
-        kv = buf.key_acc.current()
-        gate = buf.gate_acc.current()
-        # FIX reads the valid extents of the accumulators, independently of L0A.
-        pl.set_validshape(kv, [rows, Tile])
-        pl.set_validshape(gate, [rows, Tile])
-        for k in pl.range(0, H, Panel):
-            _project_panel(data, buf, row, col, rows, k)
-        pl.store(data.proj, kv, [row, col])
-        pl.store(data.proj, gate, [row, D + col])
+        # Project KV alone when gate is handled separately or this tile precedes the live suffix.
+        if split_gate or (can_skip_gate and row % pl.max(1, data.seq) + rows <= data.seq - data.slots):
+            _project_tile(data, buf, row, col, rows, False)
+        else:
+            _project_tile(data, buf, row, col, rows, True)
+    if split_gate:
+        _gate_tail(data, buf)
 
 
 def _vector_buffers():
-    bf16_row = pl.TileType(shape=[1, D], dtype=BF16, target_memory=pl.MemorySpace.Vec)
-    fp32_row = pl.TileType(shape=[1, D], dtype=FP32, target_memory=pl.MemorySpace.Vec)
+    # At most 8 groups of 2 FP32 records per buffer (64 KiB).
+    rows = 1 if Tile == 32 else 8
+    gamma = pl.TileType(shape=[1, D], dtype=BF16, target_memory=pl.MemorySpace.Vec)
+    sums = pl.TileType(shape=[1, LANES], dtype=FP32, target_memory=pl.MemorySpace.Vec)
+    block = pl.TileType(shape=[rows * Ratio, D * Ratio], dtype=FP32, target_memory=pl.MemorySpace.Vec)
+    out = pl.TileType(shape=[rows, D], dtype=BF16, target_memory=pl.MemorySpace.Vec)
     record = pl.TileType(shape=[1, D * 2], dtype=FP32, target_memory=pl.MemorySpace.Vec)
+    # Keep fixed, non-overlapping ranges for the largest shape at each address.
     return pl.make_tuple(
-        gamma=pl.make_tile_group(type=bf16_row, addrs=0, mutex_ids="auto", depth=1),
-        kv0=pl.make_tile_group(type=fp32_row, addrs=1024, mutex_ids="auto", depth=1),
-        kv1=pl.make_tile_group(type=fp32_row, addrs=3072, mutex_ids="auto", depth=1),
-        sc0=pl.make_tile_group(type=fp32_row, addrs=5120, mutex_ids="auto", depth=1),
-        sc1=pl.make_tile_group(type=fp32_row, addrs=7168, mutex_ids="auto", depth=1),
-        pool=pl.make_tile_group(type=bf16_row, addrs=9216, mutex_ids="auto", depth=1),
-        out=pl.make_tile_group(type=bf16_row, addrs=10240, mutex_ids="auto", depth=1),
-        record=pl.make_tile_group(type=record, addrs=11264, mutex_ids="auto", depth=1),
+        rows=rows,
+        gamma=pl.make_tile_group(type=gamma, addrs=0, mutex_ids="auto", depth=1),
+        sums=pl.make_tile_group(type=sums, addrs=1024, mutex_ids="auto", depth=1),
+        record=pl.make_tile_group(type=record, addrs=2048, mutex_ids="auto", depth=DEPTH),
+        out=pl.make_tile_group(type=out, addrs=10240, mutex_ids="auto", depth=DEPTH),
+        raw=pl.make_tile_group(type=block, addrs=26624, mutex_ids="auto", depth=DEPTH),
     )
 
 
@@ -233,46 +294,51 @@ def _sequence(data, b):
     )
 
 
-def _pool_group(data, buf, seq, index):
-    kv0 = buf.kv0.current()
-    kv1 = buf.kv1.current()
-    sc0 = buf.sc0.current()
-    sc1 = buf.sc1.current()
-    if Ratio == 2:
-        first = 2 * index - seq.prefix
-        if first < 0:
-            old = seq.base + (seq.slot + data.slots - 1) % data.slots
-            pl.load(kv0, data.state, [old, 0])
-            pl.load(sc0, data.state, [old, D])
-        else:
-            pl.load(kv0, data.proj, [seq.first + first, 0])
-            pl.load(sc0, data.proj, [seq.first + first, D])
-        pl.load(kv1, data.proj, [seq.first + first + 1, 0])
-        pl.load(sc1, data.proj, [seq.first + first + 1, D])
+def _pool_group(data, buf, seq, index, count, out):
+    raw = buf.raw.next()
+    pl.set_validshape(out, [count, D])
+    token = index * Ratio - seq.prefix
+    if Ratio == 2 and token < 0:
+        # The caller isolates the odd first group before batching consecutive groups.
+        old = seq.base + (seq.slot + data.slots - 1) % data.slots
+        prior = buf.record.next()
+        pl.load(prior, data.state, [old, 0])
+        pl.set_validshape(raw, [1, D * Ratio])
+        pl.load(raw, data.proj, [seq.first, 0])
+        _pool_rows(prior, raw, buf.gamma.current(), buf.sums.current(), out, count, 0, data.eps)
     else:
-        pl.load(kv0, data.proj, [seq.first + index, 0])
-    _pool_row(
-        kv0, kv1, sc0, sc1, buf.gamma.current(), buf.pool.current(), buf.out.current(), 1.0 / D, data.eps
-    )
+        pl.set_validshape(raw, [count * Ratio, D * Ratio])
+        pl.load(raw, data.proj, [seq.first + token, 0])
+        _pool_rows(raw, raw, buf.gamma.current(), buf.sums.current(), out, count, 1, data.eps)
 
 
 def _clear(data, buf, begin, end, lane, workers):
     for row in pl.range(begin + lane, end, workers):
-        out = buf.out.current()
+        out = buf.out.next()
+        pl.set_validshape(out, [1, D])
         _zero_row(out)
         pl.store(data.out, out, [row, 0])
 
 
-def _outputs(data, buf, lane, workers):
-    if Norm:
-        pl.load(buf.gamma.current(), data.gamma, [0])
+def _sequence_outputs(data, buf, lane, workers):
     base = 0
+    span = buf.rows
     capacity = (data.seq + Ratio - 1) // Ratio
     for b in pl.range(data.table.shape[0]):
         seq = _sequence(data, b)
-        for index in pl.range(lane, seq.groups, workers):
-            _pool_group(data, buf, seq, index)
-            pl.store(data.out, buf.out.current(), [base + index, 0])
+        if Ratio == 2:
+            history = pl.min(seq.prefix, seq.groups)
+            if lane < history:
+                out = buf.out.next()
+                _pool_group(data, buf, seq, 0, 1, out)
+                pl.store(data.out, out, [base, 0])
+        else:
+            history = 0
+        for index in pl.range(history + lane * span, seq.groups, workers * span):
+            out = buf.out.next()
+            count = pl.min(seq.groups - index, span)
+            _pool_group(data, buf, seq, index, count, out)
+            pl.store(data.out, out, [base + index, 0])
         if data.seq == 0:
             base = base + seq.groups
         else:
@@ -282,16 +348,45 @@ def _outputs(data, buf, lane, workers):
         _clear(data, buf, base, data.out.shape[0], lane, workers)
 
 
+def _outputs(data, buf, lane, workers):
+    if Norm:
+        pl.load(buf.gamma.current(), data.gamma, [0])
+    if Tile == 32 and data.seq > 0:
+        capacity = (data.seq + Ratio - 1) // Ratio
+        for task in pl.range(lane, data.out.shape[0], workers):
+            seq = _sequence(data, task // capacity)
+            index = task % capacity
+            out = buf.out.next()
+            if index < seq.groups:
+                _pool_group(data, buf, seq, index, 1, out)
+            else:
+                _zero_row(out)
+            pl.store(data.out, out, [task, 0])
+    else:
+        _sequence_outputs(data, buf, lane, workers)
+
+
+def _store_record(data, buf, seq, token):
+    dest = seq.base + (seq.slot + token) % data.slots
+    record = buf.record.next()
+    pl.load(record, data.proj, [seq.first + token, 0])
+    pl.store(data.state, record, [dest, 0])
+
+
 def _write_state(data, buf, lane, workers):
-    for b in pl.range(data.table.shape[0]):
-        seq = _sequence(data, b)
-        count = pl.min(seq.length, data.slots)
-        for i in pl.range(lane, count, workers):
-            token = seq.length - count + i
-            dest = seq.base + (seq.slot + token) % data.slots
-            record = buf.record.current()
-            pl.load(record, data.proj, [seq.first + token, 0])
-            pl.store(data.state, record, [dest, 0])
+    if data.seq > 0:
+        width = pl.min(data.seq, data.slots)
+        for task in pl.range(lane, data.table.shape[0] * width, workers):
+            seq = _sequence(data, task // width)
+            count = pl.min(seq.length, width)
+            if task % width < count:
+                _store_record(data, buf, seq, seq.length - count + task % width)
+    else:
+        for b in pl.range(data.table.shape[0]):
+            seq = _sequence(data, b)
+            count = pl.min(seq.length, data.slots)
+            for i in pl.range(lane, count, workers):
+                _store_record(data, buf, seq, seq.length - count + i)
 
 
 @pl.jit(arch="3510", auto_mutex=True, tiling_key=CompressorKey)
@@ -315,7 +410,7 @@ def mega_compressor_kernel(
 ):
     """Project, consume all historical records, then update the ring in place."""
     with pl.section_cube():
-        _project(pl.make_tuple(x=x, wkv=wkv, wgate=wgate, proj=proj))
+        _project(pl.make_tuple(x=x, wkv=wkv, wgate=wgate, proj=proj, seq=seq, slots=slots, has_used=has_used))
         pl.system.bar_all()
         pl.system.sync_all(core_type=pl.SyncCoreType.MIX)
     with pl.section_vector():
@@ -339,36 +434,39 @@ def mega_compressor_kernel(
         lane = pl.get_block_idx()
         workers = pl.get_block_num() * pl.get_subblock_num()
         _outputs(data, buf, lane, workers)
-        # An odd first group may read the exact slot that another AIV will overwrite.
-        pl.system.bar_all()
-        pl.system.sync_all(core_type=pl.SyncCoreType.AIV_ONLY)
+        # Only r=2 reads the old slot that another AIV may overwrite.
+        if Ratio == 2:
+            pl.system.bar_all()
+            pl.system.sync_all(core_type=pl.SyncCoreType.AIV_ONLY)
         _write_state(data, buf, lane, workers)
 
 
-def _check_tensor(name, tensor, shape, dtype, device):
-    if not isinstance(tensor, torch.Tensor) or tensor.shape != shape or tensor.dtype != dtype:
-        raise ValueError(f"{name} must be a {dtype} tensor of shape {shape}")
-    if tensor.device != device or not tensor.is_contiguous():
-        raise ValueError(f"{name} must be contiguous on {device}")
+def _check_tensor(name, tensor, dtype, device=None, shape=None):
+    if not isinstance(tensor, torch.Tensor) or tensor.dtype != dtype or not tensor.is_contiguous():
+        raise ValueError(f"{name} must be a contiguous {dtype} tensor")
+    if device is not None and tensor.device != device:
+        raise ValueError(f"{name} must be on {device}")
+    if shape is not None and tensor.shape != shape:
+        raise ValueError(f"{name} must have shape {shape}")
 
 
 def _check_inputs(x, wkv, wgate, cache, weight, eps, ratio):
-    if not isinstance(x, torch.Tensor) or x.device.type != "npu":
+    _check_tensor("x", x, torch.bfloat16)
+    if x.device.type != "npu":
         raise ValueError("x must be an NPU tensor")
     if x.ndim not in (2, 3) or x.shape[-1] != H or x.numel() == 0:
         raise ValueError("x must be nonempty [B,S,5120] or [T,5120]")
-    _check_tensor("x", x, x.shape, torch.bfloat16, x.device)
-    _check_tensor("wkv", wkv, (D, H), torch.bfloat16, x.device)
-    _check_tensor("wgate", wgate, (D, H), torch.bfloat16, x.device)
+    _check_tensor("wkv", wkv, torch.bfloat16, x.device, (D, H))
+    _check_tensor("wgate", wgate, torch.bfloat16, x.device, (D, H))
     if type(ratio) is not int or ratio not in (1, 2):
         raise ValueError("cmp_ratio must be 1 or 2")
-    if not isinstance(cache, torch.Tensor) or cache.ndim != 3 or cache.shape[-1] != D * 2:
+    _check_tensor("state_cache", cache, torch.float32, x.device)
+    if cache.ndim != 3 or cache.shape[-1] != D * 2:
         raise ValueError("state_cache must have shape [blocks,slots,1024]")
     if min(cache.shape[:2]) < 1:
         raise ValueError("state_cache needs at least one block and one slot")
-    _check_tensor("state_cache", cache, cache.shape, torch.float32, x.device)
     if weight is not None:
-        _check_tensor("norm_weight", weight, (D,), torch.bfloat16, x.device)
+        _check_tensor("norm_weight", weight, torch.bfloat16, x.device, (D,))
     if (
         type(eps) not in (int, float)
         or not torch.finfo(torch.float32).tiny <= eps <= torch.finfo(torch.float32).max
@@ -381,10 +479,10 @@ def _layout(x, cu_seqlens):
         if cu_seqlens is not None:
             raise ValueError("cu_seqlens is only valid for TH")
         return x.shape[0], x.shape[1], [x.shape[1]] * x.shape[0]
-    if not isinstance(cu_seqlens, torch.Tensor) or cu_seqlens.ndim != 1 or cu_seqlens.numel() < 2:
+    _check_tensor("cu_seqlens", cu_seqlens, torch.int32, x.device)
+    if cu_seqlens.ndim != 1 or cu_seqlens.numel() < 2:
         raise ValueError("TH requires cu_seqlens[B+1]")
     batch = cu_seqlens.numel() - 1
-    _check_tensor("cu_seqlens", cu_seqlens, (batch + 1,), torch.int32, x.device)
     cu = cu_seqlens.tolist()
     lengths = [end - begin for begin, end in pairwise(cu)]
     if cu[0] != 0 or cu[-1] != x.shape[0] or min(lengths) < 0:
@@ -394,17 +492,17 @@ def _layout(x, cu_seqlens):
 
 def _check_metadata(cache, table, start_pos, seqused, lengths):
     shape = (len(lengths),)
-    _check_tensor("state_block_table", table, shape, torch.int32, cache.device)
+    _check_tensor("state_block_table", table, torch.int32, cache.device, shape)
     blocks = table.tolist()
     if min(blocks) < 0 or max(blocks) >= cache.shape[0] or len(set(blocks)) != len(blocks):
         raise ValueError("state_block_table requires a distinct in-range block per sequence")
     if start_pos is not None:
-        _check_tensor("start_pos", start_pos, shape, torch.int32, cache.device)
+        _check_tensor("start_pos", start_pos, torch.int32, cache.device, shape)
         if min(start_pos.tolist()) < 0:
             raise ValueError("start_pos must be nonnegative")
     if seqused is not None:
-        _check_tensor("seqused", seqused, shape, torch.int32, cache.device)
-        if any(not 0 <= used <= capacity for used, capacity in zip(seqused.tolist(), lengths)):
+        _check_tensor("seqused", seqused, torch.int32, cache.device, shape)
+        if any(not 0 <= used <= capacity for used, capacity in zip(seqused.tolist(), lengths, strict=True)):
             raise ValueError("seqused exceeds the corresponding sequence capacity")
 
 
@@ -421,8 +519,8 @@ def _groups(device):
 
 
 def _config(total, ratio, has_norm):
-    tile, panel, step = CompressorKey.SMALL if total <= 128 else CompressorKey.LARGE
-    return {"Tile": tile, "Panel": panel, "Step": step, "Ratio": ratio, "Norm": int(has_norm)}
+    tile, width, panel = CompressorKey.SMALL if total <= 128 else CompressorKey.LARGE
+    return {"Tile": tile, "Width": width, "Panel": panel, "Ratio": ratio, "Norm": int(has_norm)}
 
 
 def mega_compressor(
