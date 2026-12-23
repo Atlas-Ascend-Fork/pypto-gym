@@ -481,6 +481,38 @@ if (ENABLE_OPS_HOST AND NOT PREPARE_BUILD)
                 DESTINATION ${_vendor_dir}/op_impl/ai_core/tbe/config/${compute_unit}
                 COMPONENT ${VENDOR_NAME})
     endforeach ()
+    # Install the selected Python operator packages with their source layout.
+    set(_gym_ops_root "${PYPTO_GYM_SRC_DIR}/ops")
+    set(_gym_ops_parents)
+    foreach (_op_dir IN LISTS OP_DIR_LIST)
+        file(RELATIVE_PATH _op_rel "${_gym_ops_root}" "${_op_dir}")
+        if (NOT _op_rel MATCHES "^pro/")
+            continue()
+        endif()
+
+        set(_ops_leaf_dest "${GYM_PY_ENTRY_DEST}/ops/${_op_rel}")
+        install(FILES "${_op_dir}/__init__.py"
+                DESTINATION "${_ops_leaf_dest}" COMPONENT ${VENDOR_NAME})
+        foreach (_kernel_dir IN ITEMS op_kernel op_kernel_aicpu)
+            if (IS_DIRECTORY "${_op_dir}/${_kernel_dir}")
+                install(DIRECTORY "${_op_dir}/${_kernel_dir}"
+                        DESTINATION "${_ops_leaf_dest}" COMPONENT ${VENDOR_NAME}
+                        FILES_MATCHING PATTERN "*.py" PATTERN "__pycache__" EXCLUDE)
+            endif()
+        endforeach()
+
+        get_filename_component(_op_parent "${_op_rel}" DIRECTORY)
+        while (_op_parent)
+            list(APPEND _gym_ops_parents "${_op_parent}")
+            get_filename_component(_op_parent "${_op_parent}" DIRECTORY)
+        endwhile()
+    endforeach()
+    list(REMOVE_DUPLICATES _gym_ops_parents)
+    foreach (_op_parent IN LISTS _gym_ops_parents)
+        install(FILES "${_gym_ops_root}/${_op_parent}/__init__.py"
+                DESTINATION "${GYM_PY_ENTRY_DEST}/ops/${_op_parent}" COMPONENT ${VENDOR_NAME})
+    endforeach()
+
     foreach (_op_dir ${OP_DIR_LIST})
         get_filename_component(_op_name ${_op_dir} NAME)
         install(FILES ${ASCEND_IMPL_OUT_DIR}/dynamic/${_op_name}.py

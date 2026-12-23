@@ -11,7 +11,7 @@
 Cache key dimensions (structural correctness, pypto _compute_cache_dir style):
     gym_ver     distribution version; source trees without dist-info fall back
                 to a sha1 of the _bindings/csrc payload so edits invalidate the cache
-    build_ts    X-Build-Timestamp from the wheel METADATA (build identity):
+    build_ts    build identity from custom_metadata.json in the wheel dist-info:
                 same-version rebuilds get a fresh key, so a stale cache can
                 never shadow changed binding sources; omitted for source trees
                 (their dev-<sha1> gym_ver is content-addressed already)
@@ -27,6 +27,7 @@ one .so serves every supported interpreter version.
 
 import fcntl
 import hashlib
+import json
 import logging
 import os
 from pathlib import Path
@@ -69,21 +70,38 @@ def _gym_version() -> str:
 
 
 def _build_timestamp() -> str:
-    """Build-identity segment from the wheel METADATA (X-Build-Timestamp).
+    """Build-identity segment from custom_metadata.json in the wheel dist-info.
 
-    Written by setup.py's CustomEggInfo at build time (pypto-style); build_ci
-    injects one timestamp per build round shared by the full and shell wheels.
-    Empty for source trees (no dist-info); 'nots' with a warning when an
-    installed artifact predates the field.
+    Written by setup.py's CustomEggInfo at build time (build_ci injects one
+    timestamp per wheel build). It lives in
+    dist-info rather than METADATA because PyPI's strict metadata validation
+    rejects non-standard X-* headers. Empty for source trees (no dist-info);
+    'nots' with a warning when an installed artifact predates the file.
     """
     from importlib import metadata
     try:
-        meta = metadata.metadata("pypto-gym")
-    except Exception:
+        distribution = metadata.distribution("pypto-gym")
+    except metadata.PackageNotFoundError:
         return ""
-    ts = (meta["X-Build-Timestamp"] or "").strip() if meta is not None else ""
+    try:
+        raw = distribution.read_text("custom_metadata.json")
+    except Exception as exc:
+        _log.warning(
+            "Failed to read pypto-gym custom_metadata.json (%s); using the 'nots' cache segment",
+            exc,
+        )
+        return "nots"
+    if not raw:
+        _log.warning(
+            "pypto-gym dist-info has no custom_metadata.json; using the 'nots' cache segment")
+        return "nots"
+    try:
+        ts = str(json.loads(raw).get("build_timestamp", "")).strip()
+    except (ValueError, AttributeError):
+        ts = ""
     if not ts:
-        _log.warning("pypto-gym METADATA has no X-Build-Timestamp; using the 'nots' cache segment")
+        _log.warning(
+            "pypto-gym custom_metadata.json has no build_timestamp; using the 'nots' cache segment")
         return "nots"
     return ts
 

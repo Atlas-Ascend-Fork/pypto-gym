@@ -12,8 +12,10 @@
 #ifndef COMPRESSOR_V2_PLAN_H
 #define COMPRESSOR_V2_PLAN_H
 
+#ifndef COMPRESSOR_V2_HOST_PLAN_ONLY
 #include "exe_graph/runtime/tiling_context.h"
 #include "register/tilingdata_base.h"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -24,6 +26,7 @@
 #include <stdexcept>
 #include <vector>
 
+#ifndef COMPRESSOR_V2_HOST_PLAN_ONLY
 namespace optiling {
 
 // Shared registration metadata; both entries use the generated 96-byte CompressorV2Tiling layout.
@@ -43,6 +46,7 @@ TILING_DATA_FIELD_DEF(int64_t, has_start)
 END_TILING_DATA_DEF
 
 } // namespace optiling
+#endif // COMPRESSOR_V2_HOST_PLAN_ONLY
 
 namespace compressor_v2_host {
 
@@ -553,10 +557,12 @@ struct StageSelection {
     uint32_t workers = 0;
 };
 
+#ifndef COMPRESSOR_V2_HOST_PLAN_ONLY
 Status BuildContextSelection(gert::TilingContext *context, bool vector_entry, StageSelection &selection);
 ge::graphStatus ReportTilingFailure(gert::TilingContext *context, const char *message);
 ge::graphStatus CompleteTiling(gert::TilingContext *context, const StageSelection &selection,
     uint64_t key, std::size_t system_workspace);
+#endif // COMPRESSOR_V2_HOST_PLAN_ONLY
 
 } // namespace compressor_v2_host
 #endif // COMPRESSOR_V2_PLAN_H

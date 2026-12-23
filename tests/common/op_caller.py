@@ -11,7 +11,7 @@
 """算子调用入口适配(仓级测试公共层).
 
 按 pytest --mode 选择 jit / aclnn / torch 路径:
-    jit   -> import <op_kernel>/<op>.py 的宿主入口(默认与算子同名)
+    jit   -> import 已安装算子包或源码 op_kernel 的宿主入口(默认与算子同名)
     aclnn -> import 预编译桥 aclnn_bridge_<op> 的 <op> 接口(签名与 jit 入口一致)
     torch -> 已安装 .run 中 pypto_gym.<op> 的正式 Torch 绑定
 
@@ -143,6 +143,9 @@ def get_op_caller(
         if op in _ENTRY_OVERRIDES:
             return _file_caller(op, *_ENTRY_OVERRIDES[op])
         module_name = jit_module
+        installed_module = os.environ.get("GYM_TEST_OP_MODULE")
+        if installed_module and installed_module.rsplit(".", 1)[-1] == op:
+            module_name = installed_module
         if not module_name:
             registry = os.environ.get("GYM_OPS_REGISTRY")
             if registry:

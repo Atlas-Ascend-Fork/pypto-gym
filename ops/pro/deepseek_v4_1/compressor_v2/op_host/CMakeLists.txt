@@ -66,13 +66,16 @@ function(compressor_v2_add_entry entry)
     set_property(GLOBAL APPEND PROPERTY GYM_PYPTO_GEN_DIRS "${PYPTO_GEN_DIR}")
     string(MD5 _source_id "${_source}")
     set_property(GLOBAL PROPERTY GYM_TILING_GEN_${_source_id} "${PYPTO_GEN_DIR}")
-    execute_process(
-        COMMAND ${Python3_EXECUTABLE} ${PYPTO_GYM_SRC_DIR}/cmake/scripts/tiling_layout_check.py
-            --gen-dir "${PYPTO_GEN_DIR}" --host-dir "${_layout_dir}"
-            --op-file ${entry} --emit-dir "${CMAKE_BINARY_DIR}/tiling_check"
-        COMMAND_ERROR_IS_FATAL ANY)
-    set_property(GLOBAL APPEND PROPERTY GYM_TILING_CHECK_SRCS
-        "${CMAKE_BINARY_DIR}/tiling_check/${entry}_tiling_layout_check.cpp")
+    # PREPARE_BUILD(pass-2) 已跳过 codegen, 校验随 codegen 一并只在主构建执行一次.
+    if (NOT PREPARE_BUILD)
+        execute_process(
+            COMMAND ${Python3_EXECUTABLE} ${PYPTO_GYM_SRC_DIR}/cmake/scripts/tiling_layout_check.py
+                --gen-dir "${PYPTO_GEN_DIR}" --host-dir "${_layout_dir}"
+                --op-file ${entry} --emit-dir "${CMAKE_BINARY_DIR}/tiling_check"
+            COMMAND_ERROR_IS_FATAL ANY)
+        set_property(GLOBAL APPEND PROPERTY GYM_TILING_CHECK_SRCS
+            "${CMAKE_BINARY_DIR}/tiling_check/${entry}_tiling_layout_check.cpp")
+    endif()
 endfunction()
 
 compressor_v2_add_entry(compressor_v2)

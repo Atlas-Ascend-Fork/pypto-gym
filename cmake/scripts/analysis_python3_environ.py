@@ -22,8 +22,9 @@ Probes the build interpreter for torch / torch_npu facts and writes a generated
     PY3_MOD_TORCH_NPU_ROOT_PATH            torch_npu package root
 
 Missing modules yield empty values (probe/policy separation): whether torch or
-torch_npu is REQUIRED is decided by the CMake side according to
-ENABLE_TESTS / ENABLE_TORCH_BINDINGS. Modeled after pypto's
+torch_npu is REQUIRED is decided by the CMake side according to ENABLE_TESTS.
+Torch bindings are shipped as sources and JIT-compiled at runtime, so delivery
+builds do not require torch. Modeled after pypto's
 cmake/scripts/analysis_python3_environ.py.
 """
 

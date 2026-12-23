@@ -199,7 +199,7 @@ inline IntArrayHandle IntArray(const std::vector<int64_t> &values) {
 
 using Execute = aclnnStatus (*)(void *, uint64_t, aclOpExecutor *, aclrtStream);
 inline void ExecuteOp(Execute execute, uint64_t bytes, aclOpExecutor *executor,
-                      c10_npu::NPUStream stream) {
+                      c10_npu::NPUStream stream, bool zero_workspace = false) {
   TORCH_CHECK(bytes <=
                   static_cast<uint64_t>(std::numeric_limits<int64_t>::max()),
               "ACLNN workspace is too large");
@@ -215,6 +215,13 @@ inline void ExecuteOp(Execute execute, uint64_t bytes, aclOpExecutor *executor,
                                                                   raw_stream)
             : nullptr,
       release);
+  if (zero_workspace && workspace && bytes) {
+    const auto zero_status = aclrtMemsetAsync(workspace.get(), bytes, 0, bytes,
+                                              raw_stream);
+    TORCH_CHECK(zero_status == ACL_SUCCESS,
+                "ACLNN workspace zero failed, status=", zero_status, ": ",
+                aclGetRecentErrMsg());
+  }
   const auto status = execute(workspace.get(), bytes, executor, raw_stream);
   TORCH_CHECK(status == 0, "ACLNN execution failed, status=", status, ": ",
               aclGetRecentErrMsg());

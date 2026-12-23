@@ -8,6 +8,7 @@
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
 
-set_cann_package(pypto_gym VERSION "9.2.0")
-set_cann_build_dependencies(pypto ">=9.2.0")
-set_cann_run_dependencies(pypto ">=9.2.0")
+# CANN installer version. The embedded wheel uses the version from pyproject.toml.
+set_cann_package(pypto_gym VERSION "9.3.0")
+set_cann_build_dependencies(pypto ">=9.2.1")
+set_cann_run_dependencies(pypto ">=9.2.1")

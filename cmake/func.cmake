@@ -137,13 +137,20 @@ function(enable_pypto_kernel op_file)
         message(FATAL_ERROR "enable_pypto_kernel: kernel python file not found: ${_py}")
     endif ()
 
-    message(STATUS "pypto codegen: ${op_file} -> ${_gen}")
-    execute_process(
-        COMMAND ${Python3_EXECUTABLE} ${PYPTO_GYM_SRC_DIR}/cmake/scripts/pypto_codegen.py
-                --py-file "${_py}" --out-dir "${_gen}" --op-file "${op_file}" --soc "${_soc_unit}"
-        RESULT_VARIABLE _rc)
-    if (NOT _rc EQUAL 0)
-        message(FATAL_ERROR "pypto codegen failed for ${op_file} (exit ${_rc})")
+    # codegen 仅在主构建执行: PREPARE_BUILD(pass-2) 产物(aclnn autogen/adapt py)不消费
+    # _pypto_gen 头文件(消费方均在 NOT PREPARE_BUILD 的 host/kernel 块), 跳过 pass-2
+    # 可避免每次重配置双跑 codegen(大融合核单次 ~10min 量级);
+    # 属性/CACHE 注册保留: pass-2 的 generate_gym_adapt_py 仍需 PYPTO_ENABLED_OPS 名单.
+    if (NOT PREPARE_BUILD)
+        message(STATUS "pypto codegen: ${op_file} -> ${_gen}")
+        execute_process(
+            COMMAND ${CMAKE_COMMAND} -E env "ASCEND_WORK_PATH=${CMAKE_BINARY_DIR}/pypto_work"
+                    ${Python3_EXECUTABLE} ${PYPTO_GYM_SRC_DIR}/cmake/scripts/pypto_codegen.py
+                    --py-file "${_py}" --out-dir "${_gen}" --op-file "${op_file}" --soc "${_soc_unit}"
+            RESULT_VARIABLE _rc)
+        if (NOT _rc EQUAL 0)
+            message(FATAL_ERROR "pypto codegen failed for ${op_file} (exit ${_rc})")
+        endif ()
     endif ()
 
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_py})
@@ -229,11 +236,18 @@ function(add_ops_src_copy)
         "${SRC_COPY_SRC}/*.py" "${SRC_COPY_SRC}/*.cpp" "${SRC_COPY_SRC}/*.h"
         "${SRC_COPY_SRC}/*.cmake" "${SRC_COPY_SRC}/*.json" "${SRC_COPY_SRC}/*.ini"
         "${SRC_COPY_SRC}/CMakeLists.txt")
+    # 镜像同步(删除安全): copy_directory 为合并拷贝, 不清理 DST 中已删除的源文件;
+    # 且删除不更新任何列出的 DEPENDS, 命令不会重跑. manifest 记录本次文件集,
+    # 每次 configure 重写(mtime 必新) → 命令重跑, 配合先清后拷使 staged 树与源目录一致.
+    set(_manifest ${SRC_COPY_DST}/../.${SRC_COPY_TARGET_NAME}.manifest)
+    list(SORT _copy_sources)
+    file(WRITE ${_manifest} "${_copy_sources}\n")
     add_custom_command(OUTPUT ${_stamp}
-        COMMAND ${CMAKE_COMMAND} -E copy_directory ${SRC_COPY_SRC} ${SRC_COPY_DST}
-        COMMAND ${CMAKE_COMMAND} -E touch ${_stamp}
-        DEPENDS ${SRC_COPY_SRC} ${_copy_sources}
-        VERBATIM)
+            COMMAND ${CMAKE_COMMAND} -E rm -rf ${SRC_COPY_DST}
+            COMMAND ${CMAKE_COMMAND} -E copy_directory ${SRC_COPY_SRC} ${SRC_COPY_DST}
+            COMMAND ${CMAKE_COMMAND} -E touch ${_stamp}
+            DEPENDS ${SRC_COPY_SRC} ${_copy_sources} ${_manifest}
+            VERBATIM)
     add_custom_target(${SRC_COPY_TARGET_NAME} ALL DEPENDS ${_stamp})
 endfunction()
 
@@ -328,6 +342,9 @@ function(add_bin_compile_target)
                     VERBATIM)
             add_custom_target(${OP_TARGET_NAME}_py_copy DEPENDS ${DYNAMIC_PY_FILE})
             add_dependencies(${OP_TARGET_NAME}_py_copy generate_gym_adapt_py)
+            # src_copy 现为镜像(先 rm -rf 再拷), py_copy 的 OUTPUT 位于 DST 内,
+            # 必须排在 src_copy 之后, 避免 -j 并行时拷出的 adapt py 被 rm 掉.
+            add_dependencies(${OP_TARGET_NAME}_py_copy ${OP_TARGET_NAME}_src_copy)
 
             add_custom_command(OUTPUT ${OP_BIN_OUT_DIR} COMMAND mkdir -p ${OP_BIN_OUT_DIR})
             add_custom_target(${OP_TARGET_NAME}_mkdir DEPENDS ${OP_BIN_OUT_DIR})

@@ -69,21 +69,8 @@ else ()
 endif ()
 message(STATUS "ASCEND_CANN_PACKAGE_PATH=${ASCEND_CANN_PACKAGE_PATH}")
 
-# 产物安装布局(单一事实来源, 供全部 install 规则消费):
-#   run 布局(默认): vendor 载荷 packages/vendors/<vendor>/, Python 入口嵌于其 python/ 下;
-#   whl 布局(GYM_WHL_LAYOUT=ON): 入口包置顶 pypto_gym/(wheel 根), vendor 树嵌于
-#     pypto_gym/_opp/vendors/<vendor>/ —— `cmake --install --prefix <whl_src>` 一步
-#     产出 wheel 源码树, 无需二次重排(whl_stage.py 已退役).
-# 由 build_ci.py 按 --pkg-type 显式传值(ON/OFF 都显式, 避免同 build 目录切换流程时缓存粘滞).
-option(GYM_WHL_LAYOUT "Emit the wheel layout instead of the run vendor layout" OFF)
-if (GYM_WHL_LAYOUT)
-    set(GYM_VENDOR_DEST   "pypto_gym/_opp/vendors/${VENDOR_NAME}")
-    set(GYM_PY_ENTRY_DEST "pypto_gym")
-else ()
-    set(GYM_VENDOR_DEST   "packages/vendors/${VENDOR_NAME}")
-    set(GYM_PY_ENTRY_DEST "packages/vendors/${VENDOR_NAME}/python/pypto_gym")
-endif ()
-message(STATUS "GYM_WHL_LAYOUT=${GYM_WHL_LAYOUT} GYM_VENDOR_DEST=${GYM_VENDOR_DEST}")
+set(GYM_VENDOR_DEST "pypto_gym/_opp/vendors/${VENDOR_NAME}")
+set(GYM_PY_ENTRY_DEST "pypto_gym")
 
 # CANN 包完整性: op_build 工具存在性
 set(OP_BUILD_TOOL ${ASCEND_CANN_PACKAGE_PATH}/tools/opbuild/op_build CACHE STRING "op_build tool")
@@ -184,12 +171,8 @@ endif ()
 
 # 构建阶段(Build)
 #   可执行文件运行时库文件搜索路径 RPATH
-#       测试与预编译 Torch 绑定保留运行时搜索路径。
-if (ENABLE_TESTS OR ENABLE_TORCH_BINDINGS)
-    set(CMAKE_SKIP_RPATH FALSE)
-else ()
-    set(CMAKE_SKIP_RPATH TRUE)
-endif ()
+#       测试与运行时 JIT 绑定的宿主库保留 $ORIGIN 等相对搜索路径。
+set(CMAKE_SKIP_RPATH FALSE)
 
 # 构建阶段(Build)
 #   语言标准

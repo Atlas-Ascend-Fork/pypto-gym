@@ -10,12 +10,13 @@
 [build-system]
 requires = [
     "setuptools>=70.0.3",
+    "packaging>=24.0",
 ]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "pypto-gym"
-version = "0.1.1"
+version = "0.1.2"  # 版本静态声明（无 soc/torch 本地段）；PyPI 同版本不可重传，每次发布需 bump
 authors = [
     { name = "PyPTO Team", email = "pto@cann.osinfra.cn" }
 ]
@@ -70,11 +71,19 @@ tests = [
     "numpy",
 ]
 
-# 包发现与目录映射(ops/ -> pypto_gym.ops)
-# 由 setup.py 动态生成, 此处不再声明 packages/package-data;
-# whl 仅包含算子运行所需 .py 文件;
+[tool.setuptools]
+# 根包在 python 路径下, CMake 负责填充 wheel 的原生产物.
+package-dir = {"" = "python"}
 
-# pytest 配置统一位于 pytest.ini (优先级高于本文件, 避免双处配置);
+# 显式声明由 build_py 复制的包；原生产物由 CMake staging 提供
+packages = ["pypto_gym", "pypto_gym._loader"]
 
+# 不启用 setuptools package-data：vendor、kernel、绑定产物由 CMake install 填充
+include-package-data = false
+zip-safe = false
+
+# pytest 配置统一位于 pytest.ini (优先级高于本文件, 避免双处配置).
+
+# pylint 变量命名规则
 [tool.pylint.variables]
 variable-rgx = "(([a-z_][a-z0-9_]{0,30})|([A-Z][a-zA-Z0-9]+))$"

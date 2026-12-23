@@ -49,26 +49,29 @@ Run(const at::Tensor &gemm_out_mul, const at::Tensor &gemm_out_sqrsum,
                                            mhc_scale,    mhc_base,
                                            residual,     post_mix,
                                            comb_mix,     layer_input};
-  std::vector<gym_torch::TensorInfo> info;
-  info.reserve(tensors.size());
-  for (const auto &value : tensors)
-    info.push_back(gym_torch::TensorInfo(value));
-  std::vector<gym_torch::TensorHandle> handles;
-  handles.reserve(info.size());
-  for (const auto &value : info)
-    handles.push_back(gym_torch::Tensor(value));
-  uint64_t bytes = 0;
-  aclOpExecutor *executor = nullptr;
-  const auto status = get_workspace(
-      handles[0].get(), handles[1].get(), handles[2].get(), handles[3].get(),
-      handles[4].get(), rms_eps, mhc_pre_eps, mhc_sinkhorn_eps,
-      mhc_post_mult_value, sinkhorn_repeat, handles[5].get(), handles[6].get(),
-      handles[7].get(), &bytes, &executor);
-  TORCH_CHECK(status == 0,
-              "aclnnMhcPreFuseGetWorkspaceSize failed, status=", status, ": ",
-              aclGetRecentErrMsg());
-  const auto stream = c10_npu::getCurrentNPUStream(residual.device().index());
-  gym_torch::ExecuteOp(execute, bytes, executor, stream);
+  gym_torch::Enqueue(
+      "aclnnMhcPreFuse", tensors,
+      [rms_eps, mhc_pre_eps, mhc_sinkhorn_eps, mhc_post_mult_value,
+       sinkhorn_repeat](const std::vector<gym_torch::TensorInfo> &info,
+                        c10_npu::NPUStream stream) {
+        std::vector<gym_torch::TensorHandle> handles;
+        handles.reserve(info.size());
+        for (const auto &value : info)
+          handles.push_back(gym_torch::Tensor(value));
+        uint64_t bytes = 0;
+        aclOpExecutor *executor = nullptr;
+        const auto status = get_workspace(
+            handles[0].get(), handles[1].get(), handles[2].get(),
+            handles[3].get(), handles[4].get(), rms_eps, mhc_pre_eps,
+            mhc_sinkhorn_eps, mhc_post_mult_value, sinkhorn_repeat,
+            handles[5].get(), handles[6].get(), handles[7].get(), &bytes,
+            &executor);
+        TORCH_CHECK(status == 0,
+                    "aclnnMhcPreFuseGetWorkspaceSize failed, status=", status,
+                    ": ", aclGetRecentErrMsg());
+        gym_torch::ExecuteOp(execute, bytes, executor, stream);
+        return 0;
+      });
   return {post_mix, comb_mix, layer_input};
 }
 

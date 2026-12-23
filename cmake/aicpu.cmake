@@ -3,17 +3,18 @@
 # This program is free software, you can redistribute it and/or modify it under the terms and conditions of
 # CANN Open Software License Agreement Version 2.0 (the "License").
 # Please refer to the License for details. You may not use this file except in compliance with the License.
-# THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
-# INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
-# See LICENSE in the root of the software repository for the full text of the License.
+# You may obtain a copy of the License at
+# http://www.apache.org/licenses/LICENSE-2.0
+# Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
+# an "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, either express or implied. See the License for the specific
+# language governing permissions and limitations under the License.
 # -----------------------------------------------------------------------------------------------------------
-#[[
-PyPTO AICPU 自定义算子打包链路
-  configure 期: pypto_pro codegen 由 op_kernel_aicpu/<op>.py 生成 CpuKernel 适配 TU + Args 头 + opInfo json
-  构建期: ARM 交叉编译适配 TU -> 汇总链接 lib<vendor>_aicpu_kernels.so
-  安装期: 合并 cust_aicpu_kernel.json, 与 .so 一起落到 vendors/<v>/op_impl/cpu/{aicpu_kernel/impl,config}
-与手写 AICPU 算子同一条 custom 包路径: aclnn 侧 ADD_TO_LAUNCHER_LIST_AICPU 拉起, 不经过 Python.
-]]
+
+# PyPTO AICPU 自定义算子打包链路
+#   configure 期: pypto_pro codegen 由 op_kernel_aicpu/<op>.py 生成 CpuKernel 适配 TU + Args 头 + opInfo json
+#   构建期: ARM 交叉编译适配 TU -> 汇总链接 lib<vendor>_aicpu_kernels.so
+#   安装期: 合并 cust_aicpu_kernel.json, 与 .so 一起落到 vendors/<v>/op_impl/cpu/{aicpu_kernel/impl,config}
+# 与手写 AICPU 算子同一条 custom 包路径: aclnn 侧 ADD_TO_LAUNCHER_LIST_AICPU 拉起, 不经过 Python.
 
 # 惰性解析 AICPU 交叉编译器(收敛自原 aicpu_func.cmake, 双布局兼容:
 # toolkit/toolchain/hcc 优先, 旧布局 tools/hcc 回退; 结果进 CACHE 供全链路消费)。
@@ -62,10 +63,15 @@ foreach(_gym_aicpu_inc IN LISTS GYM_AICPU_INCLUDES)
     list(APPEND GYM_AICPU_INCLUDE_FLAGS -I${_gym_aicpu_inc})
 endforeach()
 
-# enable_pypto_aicpu_kernel(<op_file> [OP_TYPE <type>] [ARCH <arch>])
+# enable_pypto_aicpu_kernel(<op_file> [OP_TYPE <type>] [ARCH <arch>] [KERNEL_NAME <name>])
 # 在算子的 op_kernel_aicpu/CMakeLists.txt 中调用一次; <op_file>.py 即 PyPTO AICPU kernel 源.
+# KERNEL_NAME 指定 codegen 产物使用的 kernel 函数名，缺省与 op_file 相同。
 function(enable_pypto_aicpu_kernel op_file)
-    cmake_parse_arguments(PAICPU "" "OP_TYPE;ARCH" "" ${ARGN})
+    cmake_parse_arguments(PAICPU "" "OP_TYPE;ARCH;KERNEL_NAME" "" ${ARGN})
+    set(_kernel_name ${op_file})
+    if(PAICPU_KERNEL_NAME)
+        set(_kernel_name ${PAICPU_KERNEL_NAME})
+    endif()
     gym_resolve_aicpu_toolchain()
     if(NOT EXISTS ${GYM_AICPU_ARM_CXX})
         message(FATAL_ERROR "enable_pypto_aicpu_kernel: ARM cross compiler not found: ${GYM_AICPU_ARM_CXX}")
@@ -104,7 +110,10 @@ import os, pypto_pro.runtime.opc as opc; print(os.path.join(os.path.dirname(opc.
         list(APPEND _cmd --op-type ${PAICPU_OP_TYPE})
     endif()
     message(STATUS "pypto aicpu codegen: ${op_file} -> ${_gen}")
-    execute_process(COMMAND ${_cmd} RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    execute_process(
+        COMMAND ${CMAKE_COMMAND} -E env "ASCEND_WORK_PATH=${CMAKE_BINARY_DIR}/pypto_work"
+                ${_cmd}
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
     if(NOT _rc EQUAL 0)
         message(FATAL_ERROR "pypto aicpu codegen failed for ${op_file}\n${_err}\n${_out}")
     endif()
@@ -112,9 +121,9 @@ import os, pypto_pro.runtime.opc as opc; print(os.path.join(os.path.dirname(opc.
 
     # 编译/链接规则统一在顶层 finalize 创建: custom command 的输出仅在定义目录可见,
     # 而汇总 .so 在根作用域生成. 此处只登记 codegen 产物.
-    set_property(GLOBAL APPEND PROPERTY GYM_AICPU_KERNELS "${_gen}|${_py}|${op_file}")
+    set_property(GLOBAL APPEND PROPERTY GYM_AICPU_KERNELS "${_gen}|${_py}|${_kernel_name}")
     set_property(GLOBAL APPEND PROPERTY GYM_AICPU_ONLY_OPS ${op_file})
-    set_property(GLOBAL APPEND PROPERTY GYM_AICPU_JSONS ${_gen}/${op_file}_aicpu.json)
+    set_property(GLOBAL APPEND PROPERTY GYM_AICPU_JSONS ${_gen}/${_kernel_name}_aicpu.json)
 endfunction()
 
 # gym_finalize_aicpu_kernels(): 所有算子接入后调用, 链接单一 AICPU .so 并合并 opInfo json.
@@ -129,13 +138,13 @@ function(gym_finalize_aicpu_kernels)
         string(REPLACE "|" ";" _parts "${_entry}")
         list(GET _parts 0 _gen)
         list(GET _parts 1 _py)
-        list(GET _parts 2 _op_file)
-        set(_obj ${_gen}/${_op_file}_aicpu_kernel.o)
+        list(GET _parts 2 _kernel_name)
+        set(_obj ${_gen}/${_kernel_name}_aicpu_kernel.o)
         add_custom_command(OUTPUT ${_obj}
-                COMMAND ${GYM_AICPU_ARM_CXX} -c ${_gen}/${_op_file}_aicpu_kernel.cpp -o ${_obj}
+                COMMAND ${GYM_AICPU_ARM_CXX} -c ${_gen}/${_kernel_name}_aicpu_kernel.cpp -o ${_obj}
                         -I${_gen} ${GYM_AICPU_INCLUDE_FLAGS} ${GYM_AICPU_CXX_FLAGS}
-                DEPENDS ${_gen}/${_op_file}_aicpu_kernel.cpp ${_py}
-                COMMENT "Compiling PyPTO AICPU kernel ${_op_file} (aarch64)"
+                DEPENDS ${_gen}/${_kernel_name}_aicpu_kernel.cpp ${_py}
+                COMMENT "Compiling PyPTO AICPU kernel ${_kernel_name} (aarch64)"
                 VERBATIM)
         list(APPEND _objs ${_obj})
     endforeach()

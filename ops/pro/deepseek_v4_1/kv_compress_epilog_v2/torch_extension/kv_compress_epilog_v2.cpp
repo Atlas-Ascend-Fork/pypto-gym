@@ -33,25 +33,27 @@ static at::Tensor Run(const at::Tensor &cache, const at::Tensor &x,
   static const auto execute =
       gym_torch::Symbol<gym_torch::Execute>("aclnnKvCompressEpilogV2");
   const std::vector<at::Tensor> tensors = {cache, x, slot64};
-  std::vector<gym_torch::TensorInfo> info;
-  info.reserve(tensors.size());
-  for (const auto &value : tensors)
-    info.push_back(gym_torch::TensorInfo(value));
-  std::vector<gym_torch::TensorHandle> handles;
-  handles.reserve(info.size());
-  for (const auto &value : info)
-    handles.push_back(gym_torch::Tensor(value));
-  uint64_t bytes = 0;
-  aclOpExecutor *executor = nullptr;
-  const auto status = get_workspace(
-      handles[0].get(), handles[1].get(), handles[2].get(), quant_group_size,
-      quant_mode, round_scale, x_scale, block_stride, storage_bytes, &bytes,
-      &executor);
-  TORCH_CHECK(status == 0,
-              "aclnnKvCompressEpilogV2GetWorkspaceSize failed, status=",
-              status, ": ", aclGetRecentErrMsg());
-  const auto stream = c10_npu::getCurrentNPUStream(x.device().index());
-  gym_torch::ExecuteOp(execute, bytes, executor, stream);
+  gym_torch::Enqueue(
+      "aclnnKvCompressEpilogV2", tensors,
+      [quant_group_size, quant_mode, round_scale, x_scale, block_stride,
+       storage_bytes](const std::vector<gym_torch::TensorInfo> &info,
+                      c10_npu::NPUStream stream) {
+        std::vector<gym_torch::TensorHandle> handles;
+        handles.reserve(info.size());
+        for (const auto &value : info)
+          handles.push_back(gym_torch::Tensor(value));
+        uint64_t bytes = 0;
+        aclOpExecutor *executor = nullptr;
+        const auto status = get_workspace(
+            handles[0].get(), handles[1].get(), handles[2].get(),
+            quant_group_size, quant_mode, round_scale, x_scale, block_stride,
+            storage_bytes, &bytes, &executor);
+        TORCH_CHECK(status == 0,
+                    "aclnnKvCompressEpilogV2GetWorkspaceSize failed, status=",
+                    status, ": ", aclGetRecentErrMsg());
+        gym_torch::ExecuteOp(execute, bytes, executor, stream);
+        return 0;
+      });
   return cache;
 }
 

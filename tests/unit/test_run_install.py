@@ -1,21 +1,14 @@
-# Copyright (c) 2026 Huawei Technologies Co., Ltd.
-# This program is free software, you can redistribute it and/or modify it under the terms and conditions of
-# CANN Open Software License Agreement Version 2.0 (the "License").
-# Please refer to the License for details. You may not use this file except in compliance with the License.
-# THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
-# INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
-# See LICENSE in the root of the software repository for the full text of the License.
-# -----------------------------------------------------------------------------------------------------------
+"""Exercise the CANN run installer with pypto-compatible install semantics.
 
-"""Exercise the run installer (pip shell-wheel registration) in temporary CANN
-and custom directories. Decision 29/30: the run payload embeds a python shell
-wheel; the installer pip-installs it into <cann_root>/python/site-packages for
-a standard CANN layout, and degrades with a warning otherwise."""
+The run package follows the same layout as pypto: ``--install-path`` points at a
+top-level Ascend directory, the package is installed into ``<root>/cann``, and
+the wheel lives under ``<root>/cann/<arch>-linux/lib64``.
+"""
 import base64
 import hashlib
-import json
-from pathlib import Path
 import os
+from pathlib import Path
+import platform
 import shutil
 import subprocess
 import sys
@@ -24,20 +17,57 @@ import unittest
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
+CAN_CMAKE_SCRIPTS = ROOT / "third_party/cann-cmake/scripts/install"
 
-_WHEEL_NAME = "pypto_gym-0.0.0-py3-none-any.whl"
+_COMMON_SCRIPTS = (
+    "check_version_required.awk",
+    "common_func_v2.inc",
+    "common_func.inc",
+    "common_installer.inc",
+    "common_interface.csh",
+    "common_interface.fish",
+    "common_interface.sh",
+    "install_common_parser.sh",
+    "multi_version.inc",
+    "script_operator.inc",
+    "version_cfg.inc",
+    "version_compatiable.inc",
+)
+_GYM_SCRIPTS = (
+    "install.sh",
+    "run_pypto_gym_install.sh",
+    "run_pypto_gym_uninstall.sh",
+    "pypto_gym_custom_install.sh",
+    "pypto_gym_custom_uninstall.sh",
+    "pypto_gym_func.sh",
+    "uninstall.sh",
+    "help.info",
+    "ver_check.sh",
+    "cleanup.sh",
+)
 
 
-def make_shell_wheel(path: Path, init_body: str = 'VALUE = "installed"\n'):
-    """Hand-craft a minimal valid wheel (shell package + dist-info with RECORD)."""
+def _wheel_arch() -> str:
+    machine = platform.machine().lower()
+    return {"amd64": "x86_64", "arm64": "aarch64"}.get(machine, machine)
+
+
+_WHEEL_ARCH = _wheel_arch()
+_WHEEL_NAME = f"pypto_gym-0.0.0-py3-none-manylinux2014_{_WHEEL_ARCH}.whl"
+
+
+def make_wheel(path: Path, init_body: str = 'VALUE = "installed"\n'):
     dist_info = "pypto_gym-0.0.0.dist-info"
     files = {
         "pypto_gym/__init__.py": init_body,
+        "pypto_gym/_loader/__init__.py": "# loader fixture\n",
         "pypto_gym/_bindings/operators.json": '["example_op"]\n',
     }
     metadata = "Metadata-Version: 2.1\nName: pypto-gym\nVersion: 0.0.0\n"
-    wheel_meta = ("Wheel-Version: 1.0\nGenerator: gym-test\n"
-                  "Root-Is-Purelib: true\nTag: py3-none-any\n")
+    wheel_meta = (
+        "Wheel-Version: 1.0\nGenerator: gym-test\n"
+        f"Root-Is-Purelib: false\nTag: py3-none-manylinux2014_{_WHEEL_ARCH}\n"
+    )
     records = []
     path.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(path, "w") as zf:
@@ -51,179 +81,185 @@ def make_shell_wheel(path: Path, init_body: str = 'VALUE = "installed"\n'):
         zf.writestr(f"{dist_info}/RECORD", "\n".join(records) + "\n")
 
 
+def _filelist_entry(module, operation, src, dst, mod="550", in_docker="TRUE", install_type="all"):
+    return ",".join([
+        module, operation, src, dst, in_docker, mod,
+        r"\$username:\$usergroup", install_type, "NA", "all", "N", "FALSE",
+        "NA", "pypto_gym", "NA", "all",
+    ])
+
+
+def make_filelist(script_dir: Path):
+    lines = ["module,operation,relative_path_in_pkg,relative_install_path,is_in_docker,permission,"
+             "owner:group,install_type,softlink,feature,is_common_path,configurable,hash,block,"
+             "pkg_inner_softlink,chip"]
+    for directory, mod in (
+            ("share", "750"), ("share/info", "750"),
+            ("share/info/pypto_gym", "550"), ("share/info/pypto_gym/script", "550"),
+            (f"{_WHEEL_ARCH}-linux", "750"), (f"{_WHEEL_ARCH}-linux/lib64", "550")):
+        lines.append(_filelist_entry("pypto_gym", "mkdir", "NA", directory, mod=mod))
+    wheel = f"{_WHEEL_ARCH}-linux/lib64/{_WHEEL_NAME}"
+    lines.append(_filelist_entry("pypto_gym_wheel", "copy", wheel, wheel))
+    lines.append(_filelist_entry("NA", "copy", "share/info/pypto_gym/scene.info",
+                                 "share/info/pypto_gym/scene.info", mod="644"))
+    for name in _GYM_SCRIPTS + _COMMON_SCRIPTS:
+        rel = f"share/info/pypto_gym/script/{name}"
+        lines.append(_filelist_entry("pypto_gym_script", "copy", rel, rel))
+    version = "share/info/pypto_gym/version.info"
+    lines.append(_filelist_entry("pypto_gym_script", "copy", version, version, mod="440"))
+    filelist = "share/info/pypto_gym/script/filelist.csv"
+    lines.append(_filelist_entry("pypto_gym_script", "copy", filelist, filelist))
+    (script_dir / "filelist.csv").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
 class RunInstallTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="gym_run_install_")
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        self.cann = self.root / "cann"
-        self.opp = self.cann / "opp"
-        self.opp.mkdir(parents=True)
-        (self.cann / "set_env.sh").write_text("# fake CANN environment\n")
-        self.site = self.cann / "python/site-packages"
-        self.site.mkdir(parents=True)
-        self.public = self.site / "pypto_gym"
-        self.vendor = self.opp / "vendors/pypto_gym"
+        os.chmod(self.root, 0o755)
+        self.top = self.root / "ascend"
+        self.top.mkdir()
+        os.chmod(self.top, 0o755)
+        self.cann = self.top / "cann"
         self.payload = self.root / "payload"
-        self.scripts = self.payload / "share/info/pypto_gym/scripts"
-        shutil.copytree(ROOT / "scripts/package/pypto_gym/scripts", self.scripts)
-        os.chmod(self.scripts / "install.sh", 0o755)
-        self.binding = self.payload / "packages/vendors/pypto_gym/python/pypto_gym"
-        self.binding.mkdir(parents=True)
-        (self.binding / "__init__.py").write_text('VALUE = "installed"\n')
-        (self.binding / "_loader").mkdir()
-        (self.binding / "_loader" / "__init__.py").write_text("# loader fixture\n")
-        (self.binding / "_bindings").mkdir()
-        (self.binding / "_bindings" / "operators.json").write_text('["example_op"]\n')
-        (self.binding / "_bindings" / "csrc").mkdir()
-        (self.binding / "_bindings" / "frontends").mkdir()
-        make_shell_wheel(self.payload / f"packages/vendors/pypto_gym/python/{_WHEEL_NAME}")
-        self.env = dict(os.environ, ASCEND_HOME_PATH=str(self.cann))
+        script_dir = self.payload / "share/info/pypto_gym/script"
+        script_dir.mkdir(parents=True)
+        for name in _GYM_SCRIPTS:
+            shutil.copy2(ROOT / "scripts/package/pypto_gym/scripts" / name, script_dir / name)
+        for name in _COMMON_SCRIPTS:
+            shutil.copy2(CAN_CMAKE_SCRIPTS / name, script_dir / name)
+        os.chmod(script_dir / "install.sh", 0o755)
+        (self.payload / "share/info/pypto_gym/version.info").write_text(
+            'Version=0.0.0\nversion_dir=cann\nrequired_package_pypto_version=">=9.2.1"\n')
+        (self.payload / "share/info/pypto_gym/scene.info").write_text(
+            f"os=linux\nos_version=\narch={_WHEEL_ARCH}\n")
+        make_wheel(self.payload / f"{_WHEEL_ARCH}-linux/lib64" / _WHEEL_NAME)
+        make_filelist(script_dir)
+        self.script = script_dir / "install.sh"
+        self.env = dict(os.environ, ASCEND_HOME_PATH=str(self.top))
+        self.install_args = ("--run", "--pylocal", f"--install-path={self.top}")
 
-    def run_installer(self, *args, success=True):
+    def run_installer(self, *args, success=True, cwd=None):
         result = subprocess.run(
-            [str(self.scripts / "install.sh"), "--fixture.run",
-             "--" + str(self.root), *args], env=self.env,
-            capture_output=True, text=True)
+            ["bash", str(self.script), "--fixture.run", "--" + str(self.root), *args],
+            cwd=str(cwd or self.payload), env=self.env, capture_output=True, text=True)
         if success:
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         else:
             self.assertNotEqual(result.returncode, 0)
         return result
 
-    def test_standard_cann_pip_registration(self):
-        self.run_installer()
-        init = self.public / "__init__.py"
+    @property
+    def site(self):
+        return self.cann / "python/site-packages"
+
+    @property
+    def info(self):
+        return self.cann / "share/info/pypto_gym"
+
+    def test_standard_install_import_and_uninstall(self):
+        self.run_installer(*self.install_args, "--quiet")
+        init = self.site / "pypto_gym/__init__.py"
         self.assertTrue(init.is_file())
-        self.assertFalse(init.is_symlink())
-        self.assertTrue(list(self.site.glob("pypto_gym-*.dist-info")))
+        self.assertEqual(len(list(self.site.glob("pypto_gym-*.dist-info"))), 1)
+        self.assertTrue((self.info / "version.info").is_file())
+        self.assertTrue((self.info / "scene.info").is_file())
+        self.assertTrue((self.info / "script/uninstall.sh").is_file())
         result = subprocess.run(
             [sys.executable, "-c", "import pypto_gym; print(pypto_gym.VALUE)"],
             cwd=self.root, env=dict(self.env, PYTHONPATH=str(self.site)),
             check=True, capture_output=True, text=True)
         self.assertEqual(result.stdout.strip(), "installed")
-        self.run_installer("--uninstall")
-        self.assertFalse(self.public.exists())
+        subprocess.run(["bash", str(self.info / "script/uninstall.sh"), "--quiet"],
+                       env=self.env, check=True, capture_output=True, text=True)
+        self.assertFalse(init.exists())
         self.assertFalse(list(self.site.glob("pypto_gym-*.dist-info")))
-        self.assertFalse(self.vendor.exists())
+        self.assertFalse(self.info.exists())
 
-    def test_custom_install_keeps_wheel_for_manual_pip(self):
+    def test_install_path_adds_version_directory(self):
         custom = self.root / "custom"
         custom.mkdir()
-        self.run_installer(f"--install-path={custom}")
-        self.assertFalse(self.public.exists())
-        vendor = custom / "vendors/pypto_gym"
-        self.assertTrue((vendor / f"python/{_WHEEL_NAME}").is_file())
-        self.assertTrue((vendor / "python/pypto_gym/_bindings/operators.json").is_file())
-        set_env = (vendor / "bin/set_env.bash").read_text()
-        self.assertIn("ASCEND_CUSTOM_OPP_PATH", set_env)
-        self.assertNotIn("PYTHONPATH", set_env)  # decision 29: pip carries the Python layer
-        self.run_installer("--uninstall", f"--install-path={custom}")
-        self.assertFalse(vendor.exists())
+        os.chmod(custom, 0o755)
+        self.run_installer("--run", "--pylocal", f"--install-path={custom}", "--quiet")
+        self.assertTrue((custom / "cann/python/site-packages/pypto_gym/__init__.py").is_file())
+        self.run_installer("--uninstall", f"--install-path={custom}", "--quiet")
+        self.assertFalse((custom / "cann").exists())
 
-    def test_missing_whl_degrades_with_warning(self):
-        (self.payload / f"packages/vendors/pypto_gym/python/{_WHEEL_NAME}").unlink()
-        result = self.run_installer()
-        self.assertFalse(self.public.exists())
-        self.assertTrue((self.vendor / "python/pypto_gym/_bindings/operators.json").is_file())
-        self.assertIn("not registered", result.stdout + result.stderr)
+    def test_check_mode_does_not_install(self):
+        result = self.run_installer("--check", "--quiet")
+        self.assertIn("Check version matched", result.stdout + result.stderr)
+        self.assertFalse((self.site / "pypto_gym").exists())
 
-    def test_unwritable_site_packages_degrades_to_vendor_only(self):
-        setpriv = shutil.which("setpriv")
-        if os.geteuid() != 0 or not setpriv:
-            self.skipTest("requires root and setpriv to drop privileges")
-        os.chmod(self.root, 0o755)
-        os.chmod(self.cann, 0o755)
-        os.chmod(self.opp, 0o777)
-        os.chmod(self.site, 0o555)
-        self.addCleanup(os.chmod, self.site, 0o755)
-        result = subprocess.run(
-            [setpriv, "--reuid=65534", "--regid=65534", "--clear-groups",
-             str(self.scripts / "install.sh"), "--fixture.run",
-             "--" + str(self.root)], env=self.env, capture_output=True, text=True)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertFalse(self.public.exists())
-        self.assertTrue((self.vendor / "python/pypto_gym/_bindings/operators.json").is_file())
-        self.assertIn("not registered", result.stdout + result.stderr)
+    def test_upgrade_replaces_installed_tree(self):
+        self.run_installer(*self.install_args, "--quiet")
+        self.run_installer("--upgrade", "--pylocal", f"--install-path={self.top}", "--quiet")
+        self.assertTrue((self.site / "pypto_gym/__init__.py").is_file())
+        self.run_installer("--uninstall", f"--install-path={self.top}", "--quiet")
 
-    def test_install_for_all_readable_with_restrictive_umask(self):
-        previous_umask = os.umask(0o077)
-        try:
-            result = subprocess.run(
-                [str(self.scripts / "install.sh"), "--fixture.run", "--" + str(self.root),
-                 "--install-for-all"], env=self.env, capture_output=True, text=True)
-        finally:
-            os.umask(previous_umask)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        mode = (self.public / "__init__.py").stat().st_mode
+    def test_missing_wheel_fails(self):
+        (self.payload / f"{_WHEEL_ARCH}-linux/lib64" / _WHEEL_NAME).unlink()
+        result = self.run_installer(*self.install_args, "--quiet", success=False)
+        self.assertIn("can not find", result.stdout + result.stderr)
+        self.assertFalse((self.site / "pypto_gym").exists())
+
+    def test_install_for_all_is_world_readable(self):
+        self.run_installer(*self.install_args, "--install-for-all", "--quiet")
+        mode = (self.site / "pypto_gym/__init__.py").stat().st_mode
         self.assertTrue(mode & 0o004, f"installed file is not world-readable: {oct(mode)}")
-        self.run_installer("--uninstall")
+        self.run_installer("--uninstall", f"--install-path={self.top}", "--quiet")
 
-    def test_uninstall_preserves_foreign_files(self):
-        # RECORD-precise removal: files not owned by our distribution survive
-        # uninstall (namespace replacement at install time is intended,
-        # decisions 24/25; uninstall must still not rm -rf blindly).
-        (self.opp / "vendors").mkdir()
-        (self.opp / "vendors/config.ini").write_text("load_priority=other_vendor\n")
-        self.run_installer()
-        self.assertTrue((self.public / "__init__.py").is_file())
-        foreign = self.public / "foreign.txt"
-        foreign.write_text("not ours\n")
-        # Runtime imports leave nested bytecode caches that are not in RECORD.
-        for sub in ("", "_loader/", "_bindings/frontends/"):
-            pycache = self.public / sub / "__pycache__"
-            pycache.mkdir(parents=True, exist_ok=True)
-            (pycache / "mod.cpython-312.pyc").write_bytes(b"\x00")
+    def test_uninstall_removes_package_but_keeps_sibling_files(self):
+        self.run_installer(*self.install_args, "--quiet")
+        package_foreign = self.site / "pypto_gym/foreign.txt"
+        package_foreign.write_text("package-local file\n")
+        sibling = self.site / "foreign.txt"
+        sibling.write_text("not ours\n")
+        subprocess.run(["bash", str(self.info / "script/uninstall.sh"), "--quiet"],
+                       env=self.env, check=True, capture_output=True, text=True)
+        self.assertFalse((self.site / "pypto_gym/__init__.py").exists())
+        self.assertTrue(sibling.is_file())
+
+    def test_cleanup_requires_install_marker(self):
+        target = self.root / "cleanup_target"
+        target.mkdir()
+        (target / "keep.txt").write_text("keep\n")
         result = subprocess.run(
-            [str(self.vendor / "scripts/uninstall.sh")],
-            env=self.env, capture_output=True, text=True)
+            ["bash", str(self.payload / "share/info/pypto_gym/script/cleanup.sh")],
+            cwd=str(target), capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue(target.is_dir())
+
+        marker = target / "share/info/pypto_gym"
+        marker.mkdir(parents=True)
+        result = subprocess.run(
+            ["bash", str(self.payload / "share/info/pypto_gym/script/cleanup.sh")],
+            cwd=str(target), capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertTrue(foreign.is_file())              # foreign file survives
-        self.assertFalse((self.public / "__init__.py").exists())
-        self.assertFalse((self.public / "_loader").exists())
-        self.assertFalse(list(self.site.glob("pypto_gym-*.dist-info")))
-        self.assertFalse(self.vendor.exists())
-        self.assertEqual((self.opp / "vendors/config.ini").read_text(),
-                         "load_priority=other_vendor\n")
+        self.assertFalse(target.exists())
 
-    def test_unrelated_python_package_is_not_overwritten(self):
-        self.public.mkdir()
-        existing = self.public / "__init__.py"
-        existing.write_text("# another package\n")
-        # Registration degrades to a warning (non-fatal); the vendor tree is
-        # ours and is replaced as usual on install/upgrade.
-        result = self.run_installer()
-        self.assertIn("occupied by another package", result.stdout + result.stderr)
-        self.assertEqual(existing.read_text(), "# another package\n")
-        self.assertTrue((self.vendor / "python/pypto_gym/_bindings/operators.json").is_file())
+    def test_version_reports_embedded_version(self):
+        result = self.run_installer("--version")
+        self.assertEqual(result.stdout.strip(), "0.0.0")
 
-    def test_upgrade_without_bindings_removes_old_registration(self):
-        self.run_installer()
-        self.assertTrue((self.public / "__init__.py").is_file())
-        shutil.rmtree(self.binding.parent)  # python/ tree incl. operators.json + whl
-        self.run_installer()
-        self.assertFalse(self.public.exists())
-        self.assertTrue(self.vendor.is_dir())
+    def test_install_from_foreign_cwd_does_not_chmod_caller(self):
+        """copy_all chmods the payload root, not whatever directory invoked install.sh."""
+        decoy = self.root / "decoy"
+        decoy.mkdir()
+        os.chmod(decoy, 0o755)
+        keep = decoy / "keep.txt"
+        keep.write_text("keep\n")
+        os.chmod(keep, 0o600)
+        tool = decoy / "tool.py"
+        tool.write_text("print(1)\n")
+        os.chmod(tool, 0o644)
 
-    def test_legacy_symlink_tree_is_replaced_by_pip_install(self):
-        legacy_target = self.root / "legacy"
-        legacy_target.mkdir()
-        (legacy_target / "__init__.py").write_text('VALUE = "legacy"\n')
-        self.public.mkdir(parents=True)
-        (self.public / "__init__.py").symlink_to(legacy_target / "__init__.py")
-        self.run_installer()
-        init = self.public / "__init__.py"
-        self.assertFalse(init.is_symlink())
-        self.assertEqual(init.read_text(), 'VALUE = "installed"\n')
-        self.run_installer("--uninstall")
-        self.assertFalse(self.public.exists())
+        self.run_installer(*self.install_args, "--quiet", cwd=decoy)
 
-    def test_no_bindings_preserves_unowned_empty_namespace(self):
-        self.public.mkdir()
-        shutil.rmtree(self.binding.parent)
-        self.run_installer()
-        self.run_installer("--uninstall")
-        self.assertTrue(self.public.is_dir())
+        self.assertEqual(keep.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(tool.stat().st_mode & 0o777, 0o644)
+        self.assertTrue((self.site / "pypto_gym/__init__.py").is_file())
+        self.run_installer("--uninstall", f"--install-path={self.top}", "--quiet")
 
 
 if __name__ == "__main__":

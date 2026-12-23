@@ -349,6 +349,7 @@ PYPTO_COMPILE_OP_API = """
     # '<op>_kernel' spelling; orthogonal to the arch injection above (run_design.md §5)
     import importlib.util as _ilu
     _spec = _ilu.spec_from_file_location("_pypto_name_check", src)
+    _chk_mod = None
     if _spec and _spec.loader:
         _chk_mod = _ilu.module_from_spec(_spec)
         import sys as _sys
@@ -367,7 +368,41 @@ PYPTO_COMPILE_OP_API = """
     pypto_compile_kwargs = {{}}
     if "arch" in inspect.signature(pypto_compile_op).parameters:
         pypto_compile_kwargs["arch"] = '{pypto_arch}'
-    pypto_compile_op(src, _resolved_func, op_info, options, code_channel, '{}', {}, **pypto_compile_kwargs)
+    _extend_opt = {}
+    _op_compile_option = '{}'
+    _ctx = None
+    _static_mode = False
+    # gym: static-kernel key resolution, mirroring the standard AscendC opc path
+    # used by ops-transformer (get_tiling_info_v2 -> is_static_shape ->
+    # do_op_tiling). Any failure or non-static shape falls back to the default
+    # per-schema enumeration, so AOT/dynamic builds are unchanged.
+    try:
+        import copy as _copy
+        from asc_op_compile_base.asc_op_compiler.get_op_tiling import is_static_shape as _is_static_shape
+        from asc_op_compile_base.asc_op_compiler.op_tiling import do_op_tiling as _do_op_tiling
+        from asc_op_compile_base.asc_op_compiler.ascendc_common_utility import CommonUtility as _CU
+        import asc_op_compile_base.common.context.op_context as _op_ctx
+        _ctx = _op_ctx.get_context()
+        _static_mode = _ctx is not None and _ctx.get_op_mode() == "static"
+        if _static_mode and _is_static_shape(op_info.origin_inputs, op_info.origin_outputs,
+                                             _extend_opt.get("valueDepend"),
+                                             op_info.param_type_list, _CU.is_c310()):
+            _compile_info = _ctx.get_compile_info()
+            _run_info = _do_op_tiling(
+                op_info.op_type, _compile_info,
+                _copy.deepcopy(op_info.origin_inputs),
+                _copy.deepcopy(op_info.origin_outputs),
+                None, None, _copy.deepcopy(op_info.attrs))
+            _host_key = int(_run_info["tiling_key"])
+            # native compile_op compares against a list of *strings*; keep the
+            # str form or the key is silently treated as unsupported.
+            _extend_opt["customized_tiling_key_list"] = [str(_host_key)]
+            print("[gym-static-key] op=%s host_tiling_packed_key=%d"
+                  % (op_type, _host_key), flush=True)
+    except Exception as _key_err:
+        print("[gym-static-key] op=%s host tiling skipped: %r"
+              % (op_type, _key_err), flush=True)
+    pypto_compile_op(src, _resolved_func, op_info, options, code_channel, _op_compile_option, _extend_opt, **pypto_compile_kwargs)
 """
 
 # Extra import appended to the wrapper head for pypto ops (kept out of the default head so non-pypto
@@ -862,8 +897,8 @@ class AdpBuilder(opdesc_parser.OpDesc):
                     self.input_type + self.output_type,
                     self.output_init_value,
                     self.output_shape_depend_on_compute,
-                    self.op_compile_option,
                     repr(extend_opt),
+                    self.op_compile_option,
                     pypto_arch=self.pypto_arch,
                 )
             )

@@ -163,12 +163,8 @@ build_ret=$?
 DP_ASSERT_EQUAL "${build_ret}" 0 "build ${task_name}"
 echo "exec cmd: [python3 build_ci.py --clean --pkg-type run ]"
 mkdir -p "${WORKSPACE}/build_whl_run"
-find "${WORKSPACE}/build_out" -type f -name "*.run" -exec cp -f {} "${WORKSPACE}/build_whl_run/" \;
-python3 build_ci.py --clean --pkg-type whl
-build_ret=$?
-DP_ASSERT_EQUAL "${build_ret}" 0 "build ${task_name}"
-echo "exec cmd: [python3 build_ci.py --clean --pkg-type whl ]"
-find "${WORKSPACE}/build_out" -type f -name "*.whl" -exec cp -f {} "${WORKSPACE}/build_whl_run/" \;
+# Keep SoC and format directories for the single wheel-first build.
+cp -a "${WORKSPACE}/build_out/"{sdist,bdist,cpack} "${WORKSPACE}/build_whl_run/" || exit 1
 PKG_NAME="build_whl_run_${ARCH_TAG}.tar.gz"
 tar -zcf "${WORKSPACE}/${PKG_NAME}" -C "${WORKSPACE}" build_whl_run
 find "${WORKSPACE}/build_out" -mindepth 1 -delete

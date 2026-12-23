@@ -1,0 +1,13 @@
+include CMakeLists.txt version.cmake build_ci.py pyproject_pypi_sdist.toml
+include LICENSE README.md requirements.txt pypto_cann.cfg
+include conftest.py pytest.ini
+include python/CMakeLists.txt
+recursive-include python/pypto_gym *.py *.h
+recursive-include cmake *.cmake *.py *.sh *.json CMakeLists.txt
+recursive-include ops CMakeLists.txt *.cpp *.h *.py *.yaml *.json *.csv *.txt *.md
+recursive-include tests CMakeLists.txt *.cpp *.h *.py *.json *.csv *.txt
+recursive-include scripts/package *.sh *.bash *.xml *.info
+
+prune python/pypto_gym/_opp
+prune python/pypto_gym/_bindings/frontends
+global-exclude *.py[cod] *.so *.so.* *.o *.a

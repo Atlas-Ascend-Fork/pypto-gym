@@ -8,11 +8,13 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 #include "gym_aclnn.h"
+// The torch binding only needs the host planner; keep CANN's GE/tiling headers
+// out of this translation unit because they conflict with torch_npu's copies.
+#define COMPRESSOR_V2_HOST_PLAN_ONLY 1
 #include "compressor_v2_plan.h"
 #include <acl/acl_rt.h>
 #include <array>
 #include <torch/library.h>
-#include <type_traits>
 
 namespace {
 namespace host = compressor_v2_host;
@@ -21,10 +23,10 @@ using GetWorkspace = aclnnStatus (*)(const aclTensor *, const aclTensor *,
                                      const aclTensor *, const aclTensor *,
                                      const aclTensor *, const aclTensor *,
                                      const aclTensor *, const aclTensor *,
+                                     int64_t, int64_t, bool, bool,
                                      const aclTensor *, const aclTensor *,
                                      const aclTensor *, const aclTensor *,
-                                     int64_t, int64_t, bool, bool, uint64_t *,
-                                     aclOpExecutor **);
+                                     uint64_t *, aclOpExecutor **);
 
 static host::TensorSpec MakeSpec(const at::Tensor &tensor) {
   host::DType dtype = host::DType::Other;
@@ -51,8 +53,6 @@ static void RunStage(int64_t stage, int64_t ratio, bool has_used,
                      bool has_start,
                      const std::array<gym_torch::TensorHandle, 14> &tensors,
                      c10_npu::NPUStream stream) {
-  static_assert(std::is_same_v<GetWorkspace,
-                               decltype(&aclnnPyptoCompressorV2StageGetWorkspaceSize)>);
   static const std::array<GetWorkspace, 2> queries = {
       gym_torch::Symbol<GetWorkspace>(
           "aclnnPyptoCompressorV2StageGetWorkspaceSize"),
@@ -67,9 +67,9 @@ static void RunStage(int64_t stage, int64_t ratio, bool has_used,
   const auto status = queries[entry](
       tensors[0].get(), tensors[1].get(), tensors[2].get(), tensors[3].get(),
       tensors[4].get(), tensors[5].get(), tensors[6].get(), tensors[7].get(),
-      tensors[8].get(), tensors[9].get(), tensors[10].get(), tensors[11].get(),
-      tensors[12].get(), tensors[13].get(), stage, ratio, has_used, has_start,
-      &workspace_size, &executor);
+      tensors[8].get(), tensors[9].get(), stage, ratio, has_used, has_start,
+      tensors[10].get(), tensors[11].get(), tensors[12].get(),
+      tensors[13].get(), &workspace_size, &executor);
   TORCH_CHECK(status == 0, "CompressorV2 GetWorkspaceSize failed at stage ",
               stage, ", status=", status, ": ", aclGetRecentErrMsg());
   gym_torch::ExecuteOp(executes[entry], workspace_size, executor, stream);
@@ -136,17 +136,24 @@ static at::Tensor Run(const at::Tensor &x, const at::Tensor &wkv,
       x,    wkv,   wgate,     cache,      table,    cu_tensor, used_tensor,
       start_tensor, projected, history, out,        cache,     projected,
       history};
-  std::vector<gym_torch::TensorInfo> info;
-  info.reserve(tensors.size());
-  for (const auto &value : tensors)
-    info.push_back(gym_torch::TensorInfo(value));
-  std::array<gym_torch::TensorHandle, 14> handles;
-  for (size_t i = 0; i < handles.size(); ++i)
-    handles[i] = gym_torch::Tensor(info[i]);
-  const auto stream = c10_npu::getCurrentNPUStream(x.device().index());
+  std::vector<int64_t> stages;
+  stages.reserve(plan.route_count);
   for (int64_t route = 0; route < plan.route_count; ++route)
-    RunStage(plan.keys[route].Stage, cmp_ratio, seqused.has_value(),
-             start_pos.has_value(), handles, stream);
+    stages.push_back(plan.keys[route].Stage);
+  const bool has_used = seqused.has_value();
+  const bool has_start = start_pos.has_value();
+  gym_torch::Enqueue(
+      "aclnnPyptoCompressorV2", tensors,
+      [stages = std::move(stages), cmp_ratio, has_used,
+       has_start](const std::vector<gym_torch::TensorInfo> &info,
+                  c10_npu::NPUStream stream) {
+        std::array<gym_torch::TensorHandle, 14> handles;
+        for (size_t i = 0; i < handles.size(); ++i)
+          handles[i] = gym_torch::Tensor(info[i]);
+        for (int64_t stage : stages)
+          RunStage(stage, cmp_ratio, has_used, has_start, handles, stream);
+        return 0;
+      });
   return out;
 }
 

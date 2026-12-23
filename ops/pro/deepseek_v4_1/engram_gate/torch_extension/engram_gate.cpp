@@ -45,23 +45,26 @@ static at::Tensor Run(const at::Tensor &x, const at::Tensor &key,
   auto out = at::empty({t, hc, dim}, x.options());
   const std::vector<at::Tensor> tensors = {x, key, value, weight, image_mask,
                                            out};
-  std::vector<gym_torch::TensorInfo> info;
-  info.reserve(tensors.size());
-  for (const auto &value : tensors)
-    info.push_back(gym_torch::TensorInfo(value));
-  std::vector<gym_torch::TensorHandle> handles;
-  handles.reserve(info.size());
-  for (const auto &value : info)
-    handles.push_back(gym_torch::Tensor(value));
-  uint64_t bytes = 0;
-  aclOpExecutor *executor = nullptr;
-  const auto status = get_workspace(
-      handles[0].get(), handles[1].get(), handles[2].get(), handles[3].get(),
-      handles[4].get(), handles[5].get(), &bytes, &executor);
-  TORCH_CHECK(status == 0, "aclnnEngramGateGetWorkspaceSize failed, status=",
-              status, ": ", aclGetRecentErrMsg());
-  const auto stream = c10_npu::getCurrentNPUStream(x.device().index());
-  gym_torch::ExecuteOp(execute, bytes, executor, stream);
+  gym_torch::Enqueue(
+      "aclnnEngramGate", tensors,
+      [](const std::vector<gym_torch::TensorInfo> &info,
+         c10_npu::NPUStream stream) {
+        std::vector<gym_torch::TensorHandle> handles;
+        handles.reserve(info.size());
+        for (const auto &value : info)
+          handles.push_back(gym_torch::Tensor(value));
+        uint64_t bytes = 0;
+        aclOpExecutor *executor = nullptr;
+        const auto status = get_workspace(
+            handles[0].get(), handles[1].get(), handles[2].get(),
+            handles[3].get(), handles[4].get(), handles[5].get(), &bytes,
+            &executor);
+        TORCH_CHECK(status == 0,
+                    "aclnnEngramGateGetWorkspaceSize failed, status=", status,
+                    ": ", aclGetRecentErrMsg());
+        gym_torch::ExecuteOp(execute, bytes, executor, stream);
+        return 0;
+      });
   return out;
 }
 

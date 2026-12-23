@@ -7,6 +7,7 @@
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
 """Release scope checks without compiling kernels or requiring an NPU."""
+import argparse
 import importlib.util
 from pathlib import Path
 import shutil
@@ -25,7 +26,7 @@ spec.loader.exec_module(scope)
 
 # Importing the CLI does not build or initialize a device.
 sys.path.insert(0, str(ROOT))
-from build_ci import BuildCtrl
+from build_ci import BuildCtrl, FeatureParam
 
 
 class RunBuildScopeTest(unittest.TestCase):
@@ -102,49 +103,21 @@ class RunBuildScopeTest(unittest.TestCase):
     def test_stest_uses_build_manifest_for_both_pkg_types(self):
         ctrl = BuildCtrl.__new__(BuildCtrl)
         ctrl.src_root = self.root
-        ctrl.feature = SimpleNamespace(ops="ALL", pkg_type_run=True)
+        ctrl.feature = SimpleNamespace(ops="ALL", package_type="run")
         self.manifest.write_text("# - experimental/example_op\n- experimental/mega_mhc\n")
-        self.assertEqual([p.name for p in ctrl.selected_op_dirs()], ["mega_mhc"])
+        self.assertEqual([p.name for p in ctrl._selected_build_dirs()], ["mega_mhc"])
         ctrl.feature.ops = "example_op"
-        self.assertEqual([p.name for p in ctrl.selected_op_dirs()], ["example_op"])
-        ctrl.feature = SimpleNamespace(ops="ALL", pkg_type_run=False)
-        self.assertEqual([p.name for p in ctrl.selected_op_dirs()], ["mega_mhc"])
+        self.assertEqual([p.name for p in ctrl._selected_build_dirs()], ["example_op"])
+        ctrl.feature = SimpleNamespace(ops="ALL", package_type="none")
+        self.assertEqual([p.name for p in ctrl._selected_build_dirs()], ["mega_mhc"])
 
-    def test_default_bindings_fall_back_to_aclnn_when_unsupported(self):
-        ctrl = BuildCtrl.__new__(BuildCtrl)
-        ctrl.src_root = self.root
-        ctrl.feature = SimpleNamespace(ops="example_op", pkg_type_run=True,
-                                       torch_bindings=True)
-        ctrl.resolve_torch_bindings()
-        self.assertFalse(ctrl.feature.torch_bindings)
-
-        binding = self.root / "ops/pro/experimental/example_op/torch_extension"
-        binding.mkdir()
-        (binding / "CMakeLists.txt").write_text("# binding fixture\n")
-        ctrl.feature.torch_bindings = True
-        ctrl.resolve_torch_bindings()
-        self.assertTrue(ctrl.feature.torch_bindings)
-
-    def test_whl_bindings_required_when_unsupported(self):
-        ctrl = BuildCtrl.__new__(BuildCtrl)
-        ctrl.src_root = self.root
-        # whl fails instead of degrading: the wheel's main path is torch.ops.
-        ctrl.feature = SimpleNamespace(ops="example_op", pkg_type_run=False,
-                                       torch_bindings=True)
-        with self.assertRaises(ValueError):
-            ctrl.resolve_torch_bindings()
-
-        binding = self.root / "ops/pro/experimental/example_op/torch_extension"
-        binding.mkdir()
-        (binding / "CMakeLists.txt").write_text("# binding fixture\n")
-        ctrl.resolve_torch_bindings()
-        self.assertTrue(ctrl.feature.torch_bindings)
-
-        # An explicit --no-torch-bindings request skips the scope check entirely.
-        ctrl.feature = SimpleNamespace(ops="unlisted_op", pkg_type_run=False,
-                                       torch_bindings=False)
-        ctrl.resolve_torch_bindings()
-        self.assertFalse(ctrl.feature.torch_bindings)
+    def test_wheel_only_and_torch_binding_flags(self):
+        parser = argparse.ArgumentParser()
+        FeatureParam.reg_args(parser)
+        for option in ("none", "whl"):
+            feature = FeatureParam(parser.parse_args(["--pkg-type", option, "--no-torch-bindings"]))
+            self.assertEqual(feature.package_type, "none")
+            self.assertIn("-DENABLE_TORCH_BINDINGS=OFF", feature.get_cfg_cmd())
 
     def test_cmake_ignores_unselected_orphans(self):
         cmake = BuildCtrl.which_cmake()

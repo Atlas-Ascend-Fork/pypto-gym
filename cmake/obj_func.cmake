@@ -95,26 +95,29 @@ macro(add_tiling_modules)
             string(MD5 _src_id "${_src}")
             set_property(GLOBAL PROPERTY GYM_TILING_GEN_${_src_id} "${PYPTO_GEN_DIR}")
         endforeach()
-        # tiling 布局校验(configure 期执行, codegen 已由 enable_pypto_kernel 完成).
+        # tiling 布局校验(configure 期执行, 依赖同 configure 里 enable_pypto_kernel 的 codegen 产物).
         # 手写 TilingData 与 kernel dataclass 字段级 diff, 不一致即 FATAL_ERROR;
         # 一致则登记布局核对程序源(构建期编译并执行)供 custom_build.cmake 消费.
-        get_filename_component(_tl_op_file ${PYPTO_GEN_DIR} NAME)
-        string(REGEX REPLACE "_pypto_gen$" "" _tl_op_file ${_tl_op_file})
-        set(_tl_emit_dir ${CMAKE_BINARY_DIR}/tiling_check)
-        execute_process(
-            COMMAND ${Python3_EXECUTABLE} ${PYPTO_GYM_SRC_DIR}/cmake/scripts/tiling_layout_check.py
-                    --gen-dir ${PYPTO_GEN_DIR}
-                    --host-dir ${CMAKE_CURRENT_SOURCE_DIR}
-                    --op-file ${_tl_op_file}
-                    --emit-dir ${_tl_emit_dir}
-            RESULT_VARIABLE _tl_rc)
-        if(NOT _tl_rc EQUAL 0)
-            message(FATAL_ERROR
-                "tiling layout check failed for ${_tl_op_file}: "
-                "handwritten TilingData != kernel dataclass (see diff above)")
+        # PREPARE_BUILD(pass-2) 已跳过 codegen, 校验随 codegen 一并只在主构建执行一次.
+        if (NOT PREPARE_BUILD)
+            get_filename_component(_tl_op_file ${PYPTO_GEN_DIR} NAME)
+            string(REGEX REPLACE "_pypto_gen$" "" _tl_op_file ${_tl_op_file})
+            set(_tl_emit_dir ${CMAKE_BINARY_DIR}/tiling_check)
+            execute_process(
+                COMMAND ${Python3_EXECUTABLE} ${PYPTO_GYM_SRC_DIR}/cmake/scripts/tiling_layout_check.py
+                        --gen-dir ${PYPTO_GEN_DIR}
+                        --host-dir ${CMAKE_CURRENT_SOURCE_DIR}
+                        --op-file ${_tl_op_file}
+                        --emit-dir ${_tl_emit_dir}
+                RESULT_VARIABLE _tl_rc)
+            if(NOT _tl_rc EQUAL 0)
+                message(FATAL_ERROR
+                    "tiling layout check failed for ${_tl_op_file}: "
+                    "handwritten TilingData != kernel dataclass (see diff above)")
+            endif()
+            set_property(GLOBAL APPEND PROPERTY GYM_TILING_CHECK_SRCS
+                    ${_tl_emit_dir}/${_tl_op_file}_tiling_layout_check.cpp)
         endif()
-        set_property(GLOBAL APPEND PROPERTY GYM_TILING_CHECK_SRCS
-                ${_tl_emit_dir}/${_tl_op_file}_tiling_layout_check.cpp)
     endif()
 endmacro()
 
