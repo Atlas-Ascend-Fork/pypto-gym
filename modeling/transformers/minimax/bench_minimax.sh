@@ -21,7 +21,7 @@
 #
 # The two graph arms are the E2E half of the Kernel/E2E table. The Kernel half (Eager vs PyPTO) is an
 # operator microbench kept local-only (WARMUP=5 / ITERS=20); the kernel is covered in-repo by
-# tests/ops/minimax_m27/ and tests/ops/minimax_m3/.
+# ops/tensor/minimax/tests/minimax_m27/ and ops/tensor/minimax/tests/minimax_m3/.
 #
 #   MODEL_PATH=/path/to/MiniMax-M3 VARIANT=m3 DEVICE=7 LAYERS=4 bash bench_minimax.sh
 #   MODEL_PATH=/path/to/MiniMax-M2.7 bash bench_minimax.sh m27
@@ -118,5 +118,5 @@ if vg and pg:
     print(f"\nE2E (graph) PyPTO+graph / vec+graph = {pg/vg:.2f}x   "
           f"(vec+graph {vg:.1f} -> pypto+graph {pg:.1f} tok/s)")
 print("\nKernel (Eager vs PyPTO) half of the table: operator microbench kept local-only")
-print("  (WARMUP=5 / ITERS=20); kernel correctness is covered by tests/ops/minimax_{m27,m3}/")
+print("  (WARMUP=5 / ITERS=20); kernel correctness is covered by ops/tensor/minimax/tests/minimax_{m27,m3}/")
 PY

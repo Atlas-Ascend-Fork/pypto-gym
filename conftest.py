@@ -25,6 +25,9 @@ import logging  # 顶部加
 #   <op>/tests/         用例间互相 import / 算子级共享 helper
 #   <op>/tests/assets/  golden/参考实现(模块名以算子名作前缀, 避免跨算子撞名)
 #   <op>/op_kernel/     jit 模式的 kernel 宿主入口
+_COMMON_UTILS_DIR = Path(__file__).resolve().parent / "tests" / "ops" / "tensor"
+if _COMMON_UTILS_DIR.is_dir() and str(_COMMON_UTILS_DIR) not in sys.path:
+    sys.path.insert(0, str(_COMMON_UTILS_DIR))
 for _tests_dir in sorted((Path(__file__).resolve().parent / "ops").rglob("tests")):
     for _path_dir in (_tests_dir, _tests_dir / "assets", _tests_dir.parent / "op_kernel"):
         _path_str = str(_path_dir)

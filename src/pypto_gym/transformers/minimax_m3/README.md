@@ -33,7 +33,7 @@ routed experts dequantized per forward, so one die holds ~one layer's active exp
 
 ## Switch variable
 
-`USE_PTO_GROUPED_GEMM` (in `ops/pypto_tensor/minimax/__init__.py`) — the single switch
+`USE_PTO_GROUPED_GEMM` (in `ops/tensor/minimax/__init__.py`) — the single switch
 gating whether the MoE FFN routes through the fused kernel (default `False`; the entry scripts enable
 it per run). Tile / activation parameters are env-exposed (`PYPTO_VEC_TILE`, `PYPTO_CUBE_NBUFFER`,
 `PYPTO_VEC_NBUFFER`, `PYPTO_MM1_*`, `PYPTO_MM2_*`, `PYPTO_SWIGLU_ALPHA`, `PYPTO_SWIGLU_LIMIT`);
@@ -50,5 +50,5 @@ The full BF16 checkpoint (~856 GB) does **not** fit one 910B die, so the benchma
 weight-only** checkpoint (e.g. `MiniMaxAI/MiniMax-M3-MXFP8`): the kernel is BF16-compute, so
 weight-only FP8 (block-dequant to BF16 via the existing `_dequant_fp8_block`) halves expert memory
 with no activation-quant needed — there is no INT8 kernel, so W8A8's `A8` would buy nothing here.
-The grouped-GEMM kernel and its precision test (`tests/ops/minimax_m3/`) are independent of the
+The grouped-GEMM kernel and its precision test (`ops/tensor/minimax/tests/minimax_m3/`) are independent of the
 loader and validate on the NPU today; an on-NPU E2E parity run is the remaining step.

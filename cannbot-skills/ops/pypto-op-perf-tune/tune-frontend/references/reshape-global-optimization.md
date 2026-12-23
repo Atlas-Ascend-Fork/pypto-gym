@@ -111,7 +111,7 @@ for i in pypto.loop(num_blocks, ...):
 
 **适用条件**：`x.shape` 各维均为编译期常量；能够逐分支证明整个视图均有效；动态有效范围流入对该属性敏感的公共计算体，例如包含大量 `concat` 的计算。仅适用于普通 PyPTO 前端的 `pypto.view`。
 
-**实现示例**：[chunk_kda_varlen_kernel](../../../../../ops/pypto_tensor/ling_3_0_flash/chunk_kda/chunk_kda_impl.py) 按 `_BT` 步长遍历序列，使用 `actual_l = (L - s_idx).min(_BT)` 标记有效长度。非末次迭代满足 `L - s_idx >= _BT`，因此 `actual_l == _BT`。来源实现的 `_BT == K == V == 128`，输入为 BF16、内部计算使用 FP32；以下是其二维视图处理片段，省略公共计算体：
+**实现示例**：[chunk_kda_varlen_kernel](../../../../../ops/tensor/ling_3_0_flash/chunk_kda/op_kernel/chunk_kda_impl.py) 按 `_BT` 步长遍历序列，使用 `actual_l = (L - s_idx).min(_BT)` 标记有效长度。非末次迭代满足 `L - s_idx >= _BT`，因此 `actual_l == _BT`。来源实现的 `_BT == K == V == 128`，输入为 BF16、内部计算使用 FP32；以下是其二维视图处理片段，省略公共计算体：
 
 ```python
 if pypto.is_loop_end(s_idx):
@@ -134,4 +134,4 @@ else:
 1. 尾块、`valid_shape < shape` 或需要向下游传播有效范围以限制 `assemble` 写出的路径不得重设；否则可能将填充区当成有效数据。结构证明不能用某次运行恰好整除代替。
 2. 在目标工具链比较改前、改后的编译产物，确认动态有效范围是否限制优化，并检查分支特化数量及新增前端节点；若编译器已能处理该范围，不应保留无收益的重建。
 3. 回归整块与尾块的正确性，并在相同输入和采集条件下比较完整调用耗时及任务数据。可从整块占主导的用例（如来源算子的 `cu_seqlens=None` 且 `T % 128 == 0`）开始测量；实测前不作收益结论。
-4. 来源算子的[测试](../../../../../tests/ops/ling_3_0_flash/chunk_kda/test_chunk_kda.py)对输出 `o` 使用 `atol=rtol=1e-2`，对状态 `S` 使用 `atol=rtol=1e-3`。这些容差仅属于该算子，其他算子按自身契约验收；设备与输入约束见[算子说明](../../../../../ops/pypto_tensor/ling_3_0_flash/chunk_kda/README.md)。
+4. 来源算子的[测试](../../../../../ops/tensor/ling_3_0_flash/chunk_kda/tests/test_chunk_kda.py)对输出 `o` 使用 `atol=rtol=1e-2`，对状态 `S` 使用 `atol=rtol=1e-3`。这些容差仅属于该算子，其他算子按自身契约验收；设备与输入约束见[算子说明](../../../../../ops/tensor/ling_3_0_flash/chunk_kda/README.md)。

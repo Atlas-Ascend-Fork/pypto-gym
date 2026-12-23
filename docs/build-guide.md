@@ -159,7 +159,7 @@ pypto-gym/
 │           ├── assets/             # golden/常量/期望构造
 │           ├── flex_attention_call.py  # 用例共享调用 helper
 │           └── test_*.py           # 用例（pytest 收集）
-├── tests/                   # 测试支撑 + 历史 pytest 用例
+├── tests/                   # 测试支撑 + 主机侧单测
 │   ├── common/op_caller.py  #   jit/aclnn 调用适配
 │   └── ops/pro/aclnn_bridge_common/   # 测试桥公共层
 ├── scripts/package/         # .run 安装脚本骨架

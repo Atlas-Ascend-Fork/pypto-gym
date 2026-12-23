@@ -56,7 +56,7 @@ finally:
 在仓库根目录运行 A5（Ascend 950）四卡回归。该 pytest 用例在同一 Window 上执行两轮，每轮按 rank 生成不同的需求，用 CPU PyTorch 逐元素检查五项输出与设备状态。
 
 ```bash
-python -m pytest tests/ops/pro/experimental/moonep_plan -v --mode jit --cards-per-case 4
+python -m pytest ops/pro/experimental/moonep_plan/tests -v --mode jit --cards-per-case 4
 ```
 
 以下命令从算子目录执行。CPU 测试使用 Python 标准库，将整数规划与独立的 CPU 参考结果对照。CPU 回归同时检查专家配额、副本顺序和来源 rank 前缀。编译与真机测试需要支持目标 3510 和 Pro Window 的 CANN、PyPTO Pro、PyTorch 与 torch_npu 环境。共享设备上的真机命令应在调度器分配的资源内运行。

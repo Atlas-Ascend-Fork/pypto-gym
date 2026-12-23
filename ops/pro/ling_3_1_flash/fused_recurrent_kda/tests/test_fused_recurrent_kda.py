@@ -22,7 +22,7 @@ import torch_npu
 from op_caller import get_mode, get_op_caller
 
 _REPO_ROOT = Path(__file__).resolve().parents[5]
-_GOLDEN_DIR = _REPO_ROOT / "tests/ops/pypto_pro/ling_3_1_flash/fused_recurrent_kda"
+_GOLDEN_DIR = Path(__file__).resolve().parent / "assets"
 sys.path.insert(0, str(_REPO_ROOT))
 sys.path.insert(0, str(_GOLDEN_DIR))
 from ling_3_1_fused_recurrent_kda_golden import fused_recurrent_kda_golden_cpu

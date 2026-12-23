@@ -31,7 +31,7 @@ Arms (one process = one arm; ``bench_minimax.sh`` runs them and tabulates the JS
 The static MoE route sends every token to the first ``top_k`` experts, so only those are dequantized
 (FP8->BF16) onto the die once and captured. The fused-kernel *kernel-level* win (Eager vs PyPTO) is
 measured separately by an operator microbench kept local-only (WARMUP=5 / ITERS=20); kernel
-correctness is covered in-repo by ``tests/ops/minimax_m27/`` and ``tests/ops/minimax_m3/``.
+correctness is covered in-repo by ``ops/tensor/minimax/tests/minimax_m27/`` and ``ops/tensor/minimax/tests/minimax_m3/``.
 
 The two variants differ only in: which model package they import, the expert activation passed to the
 fused kernel (``silu`` for M2.7, ``swigluoai`` for M3), the model load entry point, and the
@@ -236,7 +236,7 @@ def _install_static_moe_m27(body, dev, use_pypto):
     capturable static-route forward (every token to experts 0..top_k-1)."""
     import types
     from torch.nn.functional import linear, silu
-    from ops.pypto_tensor.minimax import MoeDims, grouped_gemm
+    from ops.tensor.minimax import MoeDims, grouped_gemm
     from pypto_gym.transformers.minimax_m27.modeling_minimax_m27 import _expert_weight
 
     def _dequant(block):

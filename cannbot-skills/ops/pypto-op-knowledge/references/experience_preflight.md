@@ -74,7 +74,7 @@
 
 ### 3c. 测试仓库（补数值）
 
-**source**：仅对前两层中缺数值的规则，搜 `python/tests/st/` 和 `tests/ops/`（仓库根相对路径），精读 ≤5 个文件。
+**source**：仅对前两层中缺数值的规则，搜 `python/tests/st/`、`ops/tensor/**/tests/` 和 `tests/ops/`（仓库根相对路径），精读 ≤5 个文件。
 
 **extract**：只提取 tile shapes 数字、atol/rtol 数值。
 

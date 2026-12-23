@@ -161,10 +161,10 @@ run_gym_tests() {
     local device_ids="0,1,2,3"
     local imported_pypto
     local test_targets=(
-        "tests/ops/experimental/ops_transformer/flash_attention_mha/test_flash_attention_mha.py::test_00_910_1b"
-        "tests/ops/experimental/ops_transformer/flash_attention_mha_grad/test_flash_attention_mha_grad_a3.py::test_02"
-        "tests/ops/qat/test_qat.py::test_asymmetric_per_group"
-        "tests/ops/experimental/ops_transformer/engram/test_engram_forward.py::test_engram_forward_pypto"
+        "ops/tensor/experimental/ops_transformer/flash_attention_mha/tests/test_flash_attention_mha.py::test_00_910_1b"
+        "ops/tensor/experimental/ops_transformer/flash_attention_mha_grad/tests/test_flash_attention_mha_grad_a3.py::test_02"
+        "ops/tensor/qat/tests/test_qat.py::test_asymmetric_per_group"
+        "ops/tensor/experimental/ops_transformer/engram/tests/test_engram_forward.py::test_engram_forward_pypto"
     )
     local pypto_site="$CANN_PATH/python/site-packages"
     if [ ! -d "$pypto_site" ]; then
@@ -211,7 +211,7 @@ run_gym_tests() {
             ;;
     esac
 
-    LOG_HEAD "[BGN] Run pypto-gym tests/ops"
+    LOG_HEAD "[BGN] Run pypto-gym operator tests"
     pushd "$gym_repo" > /dev/null || return 1
     if ASCEND_VISIBLE_DEVICES="$device_ids" \
         PYTEST_AVAILABLE_DEVICES="$device_ids" \
@@ -226,7 +226,7 @@ run_gym_tests() {
         return "$ret"
     fi
     popd > /dev/null || return 1
-    LOG_HEAD "[END] Run pypto-gym tests/ops"
+    LOG_HEAD "[END] Run pypto-gym operator tests"
 }
 
 cleanup_npu_processes() {

@@ -26,8 +26,8 @@ layout truth; build_ci does no source assembly).
 option(GYM_PACKAGE_SHELL_WHL "Embed the Python shell wheel into the run payload" OFF)
 
 # JIT source tier (form A dual-capability wheel): the paradigm source trees
-# under ops/ (pro; legacy pypto_pro/pypto_tensor trees are not migrated and
-# stay out) install as pypto_gym/ops/... so the community wheel restores the
+# under ops/ (pro tree; the ops/tensor sample tree is not part of the AOT
+# wheel tier) install as pypto_gym/ops/... so the community wheel restores the
 # pre-774c9ed9 `pypto_gym.ops` direct-call namespace alongside the AOT
 # _opp/_bindings tiers. Excluded from packaging: tests / op_host (binary build
 # trees), torch_extension (its cpp/py are already aggregated into _bindings),

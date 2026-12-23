@@ -6,7 +6,7 @@ This file owns what counts as a PyPTO-based optimization, the five candidate cla
 
 A validated result must be a model-level improvement produced by an in-scope PyPTO-based optimization:
 
-1. **Reuse or adapt** an existing repository PyPTO operator (`ops/pypto_tensor` tree, neighboring architectures included).
+1. **Reuse or adapt** an existing repository PyPTO operator (`ops/tensor` tree, neighboring architectures included).
 2. **Develop a new PyPTO operator** through the specialist skills.
 3. **Fuse** a framework/vendor sequence into a PyPTO region (`NEW_REGION` / `EXTEND_REGION` / `MERGE_REGIONS`).
 4. **Rewrite the internals of an existing PyPTO region** (`REWRITE_REGION`): algorithm, tiling, layout, memory movement, casts, loop structure (tuning mechanics stay in the operator skills).

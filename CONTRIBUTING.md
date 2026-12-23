@@ -17,9 +17,9 @@ By submitting a Pull Request, you confirm that you have the right to contribute 
 
 ### 1. 提交新算子 / Adding a New Operator
 
-1. 在 `ops/pypto_tensor/` 下新建子目录（通用算子放入 `experimental/` 对应子类）
-2. 编写 kernel 实现文件，命名建议为 `*_impl.py`，使用 `@pypto.frontend.jit` 装饰器
-3. 在 `tests/ops/` 下新建同名子目录，添加 `test_*.py` 测试文件
+1. 在 `ops/tensor/` 下新建算子目录（通用算子放入 `experimental/` 对应子类）
+2. 在算子目录的 `op_kernel/` 下编写 kernel 实现文件，命名建议为 `*_impl.py`，使用 `@pypto.frontend.jit` 装饰器
+3. 在该算子目录的 `tests/` 下添加 `test_*.py` 测试文件
 4. 测试用例需包含：
    - 正确性验证（与 torch golden 实现对比，精度容差参考 benchmark 配置）
    - SoC 兼容性标注：`@pytest.mark.soc("950")`用于Ascend 950系列，`@pytest.mark.soc("910")`用于910系列（包括910B/910C）。同时支持两类目标时使用`@pytest.mark.soc("910", "950")`。收集器默认将未标注的用例视为仅支持`"910"`；请按实际支持范围标注，以免用例被静默剔除。
@@ -46,7 +46,7 @@ By submitting a Pull Request, you confirm that you have the right to contribute 
 ### 4. Pull Request 流程
 
 1. Fork 本仓库并创建特性分支
-2. 确保目标算子通过本地所有测试：`pytest tests/ops/<your_op> -v`
+2. 确保目标算子通过本地所有测试：`pytest ops/tensor/<...>/<op>/tests -v`
 3. 提交 PR 时描述变更内容和测试结果
 4. 等待 Review，根据反馈修改
 5. Review 通过后由维护者合入
@@ -55,13 +55,13 @@ By submitting a Pull Request, you confirm that you have the right to contribute 
 
 ```bash
 # 单算子测试
-pytest tests/ops/<model_op> -v
+pytest ops/tensor/<model_op>/<op>/tests -v
 
 # 全量测试（排除 experimental）
 pytest -v
 
 # 实验性算子测试
-pytest tests/ops/experimental/<category>/<op_name> -v
+pytest ops/tensor/experimental/<category>/<op_name>/tests -v
 ```
 
 ## 联系方式 / Contact

@@ -169,6 +169,9 @@ export TILE_FWK_DEVICE_ID=0     # 卡号，默认 0
 ## 测试
 
 ```bash
-pytest ops/pro/ling_3_1_flash/flash_kda/tests/test_flash_kda.py -q
+pytest ops/pro/ling_3_1_flash/flash_kda/tests/test_flash_kda.py --mode torch -q
 # 泛化 / 精度（CPU FP32 参考值）/ 确定性 / 拒绝，含 T=128K 大规格
 ```
+
+该二进制交付没有 JIT 公开入口，默认 `--mode jit` 会 skip；请使用
+`--mode torch`（安装 run 包）或 `--mode aclnn`（编译 bridge）。

@@ -18,7 +18,7 @@ The golden fixes the public dtype boundaries:
 * the delta-rule recurrence runs in FP32 over the ``S=8`` proposal tokens;
 * RMSNorm + sigmoid gate + output projection close the fragment.
 
-Reference: ``tests/ops/kimi_linear_48b_a3b`` (KDA goldens).
+Reference: ``ops/tensor/kimi_linear_48b_a3b/kda/tests`` (KDA goldens).
 """
 
 from __future__ import annotations

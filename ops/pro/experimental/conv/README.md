@@ -10,7 +10,7 @@
 | 能力依赖 | `pl.jit` / `pl.Tensor` / `pl.TileType` / `pl.make_tile_group`、`MemorySpace.Mat/Left/Right/Acc`、布局 `NC1HWC0` / `FRACTAL_Z` / `NZ` / `ZN`、`pl.load` / `pl.move` / `pl.img2col`（`pl.Img2ColConfig`，padding 支持运行时整型标量）、`pl.matmul` / `pl.matmul_acc`、`pl.set_validshape`、`pl.min` / `pl.max` / `pl.range`、`pl.section_cube`、`pl.get_block_idx` / `pl.get_block_num` |
 | 分核数 | N 维网格：每核固定一个 c_out 分片（`chunk_idx = core_id // group_size`）+ 私有连续行区间；权重每核只预载 1 次；`c_out_chunks × group_size` 整除核数，零尾差 |
 | 实测环境 | Ascend950PR（davinci0 单卡），CANN 9.3.0 weekly、pypto 0.3.0（cann-pypto run 包随 CANN 伞目录安装）、PyTorch 2.x + torch_npu、Python 3.12 |
-| 测试标注 | pytest 用例（`tests/ops/experimental/conv/test_conv2d.py`，纳入全量收集）；规格集取自性能场景集（ResNet-50 式 19 规格，编号 001-019），golden 用同设备 `torch.nn.functional.conv2d`，`atol/rtol = 0.01`；性能一律用 CANN profiler 的 kernel 设备耗时口径 |
+| 测试标注 | pytest 用例（`tests/test_conv2d.py`，纳入全量收集）；规格集取自性能场景集（ResNet-50 式 19 规格，编号 001-019），golden 用同设备 `torch.nn.functional.conv2d`，`atol/rtol = 0.01`；性能一律用 CANN profiler 的 kernel 设备耗时口径 |
 | 依赖 | pypto / pypto_pro、torch、torch_npu |
 
 ## 功能说明
@@ -86,5 +86,5 @@ conv/
 
 ```bash
 source ~/pypto/env_setup.sh
-pytest tests/ops/experimental/conv/test_conv2d.py -v    # 19 个性能规格（正确性，纳入全量测试收集）
+pytest ops/pro/experimental/conv/tests/test_conv2d.py -v    # 19 个性能规格（正确性，纳入全量测试收集）
 ```

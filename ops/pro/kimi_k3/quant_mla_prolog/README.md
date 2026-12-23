@@ -200,7 +200,7 @@ TILE_FWK_DEVICE_ID=0 pytest $D/tests -q                       # 全量用例
 TILE_FWK_DEVICE_ID=0 pytest $D/tests -q -k t8                 # 单个用例
 ```
 
-`pytest.ini` 的 `testpaths` 是 `tests/ops`，裸跑 `pytest` 收不到本目录，必须显式
+`pytest.ini` 的 `testpaths` 是 `ops/tensor tests/ops tests/unit`，裸跑 `pytest` 收不到本目录，必须显式
 给路径。用例模块标了 `pytest.mark.soc("950")`；不标的话 `conftest.py` 会按 `910`
 过滤，整个模块一条都不收还不报错。
 

@@ -61,10 +61,10 @@ export TILE_FWK_DEVICE_ID=0
 
 ```bash
 # 使用 pytest 执行 GLM V4.5 Attention
-pytest tests/ops/glm_v4_5/test_glm_attention.py
+pytest ops/tensor/glm_v4_5/tests/test_glm_attention.py
 
 # 使用 pytest 执行 GLM V4.5 目录所有算子测试
-pytest tests/ops/glm_v4_5 -v --forked
+pytest ops/tensor/glm_v4_5/tests -v --forked
 ```
 
 #### 2. 运行全部算子测试
@@ -79,7 +79,7 @@ pytest -v --forked
 
 ```bash
 # 指定 NPU device id（覆盖 TILE_FWK_DEVICE_ID 环境变量）
-pytest tests/ops/glm_v4_5 -v --forked --device 1
+pytest ops/tensor/glm_v4_5/tests -v --forked --device 1
 ```
 
 #### 4. 用例筛选说明
@@ -158,9 +158,8 @@ pypto-gym/
 │       ├── qwen3_1_7b/                      # Qwen3-1.7B
 │       └── sample_inputs/                   # 公共样例输入
 ├── ops/                                     # 算子样例根目录
-│   ├── pypto_tensor/                        # Tile 算子实现（整改中，后续将更名为tensor）
+│   ├── tensor/                              # Tile 算子实现（每个算子含 op_kernel/ 与 tests/）
 │   │   ├── arctic/                          # Arctic LSTM Speculator
-│   │   ├── common_utils/                    # 公共工具（对比、日志、设备查询等）
 │   │   ├── deepseek_v32_exp/                # DeepSeek V3.2 MLA / Sparse Attention / Lightning Indexer
 │   │   ├── deepseek_v4/                     # DeepSeek V4 MLA / Compressor / Window Attention
 │   │   ├── deepseek_v4_1/                   # DeepSeek V4.1 CSA2 Compressor
@@ -197,7 +196,9 @@ pypto-gym/
 ├── tests/                                   # 测试用例
 │   ├── common/                              # 公共测试调用层（op_caller 等）
 │   ├── unit/                                # 构建、安装与绑定等单元测试
-│   ├── ops/                                 # 算子测试（与 ops/ 对应）
+│   ├── ops/                                 # 测试结构与 Pro 算子测试
+│   │   ├── tensor/common_utils/             # 公共测试工具（对比、日志、设备查询等）
+│   │   └── pro/                             # Pro 算子 C++ 测试桥与共享层
 │   └── README.md                            # 测试目录说明
 ├── tools/                                   # 代码生成校验等工具
 ├── build_ci.py                              # whl / .run 构建入口
@@ -260,8 +261,8 @@ pypto-gym/
 ## 添加新算子
 
 1. 按实现形态与模型归属，在 `ops/` 下选择或创建合适的目录（若是通用算子，放入对应的 `experimental/` 子类）。
-2. 编写 kernel 实现文件，命名建议为 `*_impl.py`，对外暴露入口函数 / 配置类。
-3. 用 `@pytest.mark.soc("950", "910")` 标注适用 SoC，用 `@pytest.mark.world_size(N)` 标注多卡需求。
+2. 在算子目录的 `op_kernel/` 下编写 kernel 实现文件，命名建议为 `*_impl.py`，对外暴露入口函数 / 配置类。
+3. 在算子目录的 `tests/` 下添加 `test_*.py` 测试文件，用 `@pytest.mark.soc("950", "910")` 标注适用 SoC，用 `@pytest.mark.world_size(N)` 标注多卡需求。
 4. 编写 `README.md` 说明算子语义、shape 范围与预期性能，以及对应测试文件路径。
 
 详细规范参见 [CONTRIBUTING.md](CONTRIBUTING.md)。

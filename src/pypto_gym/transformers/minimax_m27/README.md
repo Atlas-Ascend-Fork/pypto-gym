@@ -31,11 +31,11 @@ only the routed experts dequantized per forward, so the full 62-layer model fits
 This module also exposes the checkpoint loaders (`build_model`, `load_streaming_state_dict`,
 `attach_expert_fp8`, `materialize_meta_buffers`, `patch_moe`) used by the inference / benchmark
 entry scripts under `modeling/transformers/minimax/`. The kernel (Eager vs PyPTO) microbench is
-kept local-only (WARMUP=5 / ITERS=20); kernel correctness is covered in-repo by `tests/ops/minimax_m27/`.
+kept local-only (WARMUP=5 / ITERS=20); kernel correctness is covered in-repo by `ops/tensor/minimax/tests/minimax_m27/`.
 
 ## Switch variable
 
-`USE_PTO_GROUPED_GEMM` (in `ops/pypto_tensor/minimax/__init__.py`) — the single
+`USE_PTO_GROUPED_GEMM` (in `ops/tensor/minimax/__init__.py`) — the single
 switch gating whether the MoE FFN routes through the fused kernel. Tile parameters are env-exposed
 (`PYPTO_VEC_TILE`, `PYPTO_CUBE_NBUFFER`, `PYPTO_VEC_NBUFFER`, `PYPTO_MM1_*`, `PYPTO_MM2_*`);
 `PYPTO_VEC_TILE=128` keeps the SwiGLU/cast vector tile within the 910B 192 KB UB.

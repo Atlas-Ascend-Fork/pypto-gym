@@ -235,7 +235,7 @@ def _provision_requests(devkit, pin):
             "ops",
             gym_url,
             os.environ.get("PYPTO_GYM_SRC", ""),
-            [("ops", "ops"), ("tests", "tests/ops")],
+            [("ops", "ops"), ("tests", "tests")],
             pin,
         ),
     ]

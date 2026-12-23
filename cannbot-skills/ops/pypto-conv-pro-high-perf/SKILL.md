@@ -9,7 +9,7 @@ description: 用 PyPTO-Pro 编写高性能 conv2d kernel 的方法与配置推�
 
 输入为 conv 规格列表（NCHW fmap/weight shape、stride、padding、dilation、dtype、groups）。输出为每规格的分核数与 `tile_shape=[BM, BK, BN]` 及旋钮配置（`c_out_chunk`/`l1_shape`/`l0_k`）、kernel 实现与 profiler 验证数据。
 
-参考实现位于 gym 仓 `ops/pro/experimental/conv/`：`op_kernel/conv2d.py`（多核 kernel，含全部旋钮）、`tests/ops/experimental/conv/test_conv2d.py`（规格集与逐规格实测选优配置）。接口语义以 pto 仓 `python/pypto_pro/language/_api.py`（`img2col`/`Img2ColConfig`/`make_tile_group`/`get_block_idx`）为准。
+参考实现位于 gym 仓 `ops/pro/experimental/conv/`：`op_kernel/conv2d.py`（多核 kernel，含全部旋钮）、`ops/pro/experimental/conv/tests/test_conv2d.py`（规格集与逐规格实测选优配置）。接口语义以 pto 仓 `python/pypto_pro/language/_api.py`（`img2col`/`Img2ColConfig`/`make_tile_group`/`get_block_idx`）为准。
 
 ## 实现骨架
 

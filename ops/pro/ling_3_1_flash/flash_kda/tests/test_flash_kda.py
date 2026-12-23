@@ -13,7 +13,7 @@
 
 调用入口统一通过 ``tests/common/op_caller.get_op_caller`` 选择：
 
-* ``--mode jit``    —— dev ``flash_kda_impl.flash_kda_wrapper``；
+* ``--mode jit``    —— 二进制交付没有 JIT 公开入口，默认 skip；
 * ``--mode aclnn``  —— 编译出的 ``aclnn_bridge_flash_kda``；
 * ``--mode torch``  —— 已安装 run 包的 ``pypto_gym.flash_kda``。
 
@@ -31,17 +31,18 @@ import pytest
 import torch
 import torch_npu  # Register the NPU backend.
 
-from op_caller import get_op_caller
+from op_caller import get_mode, get_op_caller
 
 _REPO_ROOT = Path(__file__).resolve().parents[5]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-_flash_kda = get_op_caller(
-    "flash_kda",
-    jit_module="ops.pypto_pro.ling_3_1_flash.flash_kda.flash_kda_impl",
-    jit_attr="flash_kda_wrapper",
-)
+
+def _op():
+    if get_mode() == "jit":
+        pytest.skip("flash_kda binary tests require --mode torch or --mode aclnn")
+    return get_op_caller("flash_kda")
+
 
 pytestmark = pytest.mark.soc('950')
 
@@ -387,8 +388,8 @@ def test_fused_tnd_precision(segs, nk, nv, device):
 
     golden = _cpu_golden(args_cpu, kwargs)
 
-    outputs = _flash_kda(q, k, v, g, beta, scale, initial, a_log, dt_bias,
-                         lower_bound, cu_seqlens=cu)
+    outputs = _op()(q, k, v, g, beta, scale, initial, a_log, dt_bias,
+                    lower_bound, cu_seqlens=cu)
     torch.npu.synchronize()
 
     check_guards(bases)
@@ -404,8 +405,8 @@ def test_fused_tnd_generalization(segs, nk, nv, cu_dtype, lb, device):
     tensors, bases = guarded_pack(args_cpu, device)
     q, k, v, g, beta, cu, initial, a_log, dt_bias = tensors
     golden = _cpu_golden(args_cpu, kwargs)
-    outputs = _flash_kda(q, k, v, g, beta, scale, initial, a_log, dt_bias,
-                         lower_bound, cu_seqlens=cu.to(cu_dtype))
+    outputs = _op()(q, k, v, g, beta, scale, initial, a_log, dt_bias,
+                    lower_bound, cu_seqlens=cu.to(cu_dtype))
     torch.npu.synchronize()
 
     check_guards(bases)
@@ -463,7 +464,7 @@ def test_fused_tnd_matrix(case_id, segs, nk, nv, lb, seed, cu_dtype, use_state,
     cu = args[5].to(cu_dtype)
     init = args[6] if use_state else None
     golden = _cpu_golden(args_cpu, kwargs, use_state)
-    binary = _flash_kda(*args[:5], scale, init, args[7], args[8], lb, cu_seqlens=cu)
+    binary = _op()(*args[:5], scale, init, args[7], args[8], lb, cu_seqlens=cu)
     torch.npu.synchronize()
     # Without decay the initial state persists; use the bf16 operand budget.
     state_tol = _TOL_BF16 if lb == 0.0 else _TOL_FP32

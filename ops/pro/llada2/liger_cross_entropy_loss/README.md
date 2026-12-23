@@ -11,7 +11,7 @@
 
 ## 接口签名
 
-四个公开入口，与 `ops/pypto_tensor/llada2/liger_cross_entropy` 的适配层同名同签名，
+四个公开入口，与 `ops/tensor/llada2/liger_cross_entropy` 的适配层同名同签名，
 两个 backend 可以直接互换：
 
 ```python

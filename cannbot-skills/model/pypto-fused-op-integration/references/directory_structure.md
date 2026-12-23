@@ -80,18 +80,21 @@ python3 test/test_{op}.py
 ## 归档到 pypto-gym 仓库后的结构
 
 ```
-ops/pypto_tensor/{model_name}/
+ops/tensor/{model_name}/
   __init__.py              # USE_PTO 开关 + 适配层函数
   {op}/
-    {op}_impl.py            # PyPTO kernel 实现
-    {op}_pypto_impl.py      # ModelNew 桥接类（可选）
+    __init__.py             # 子包入口（可选）
+    op_kernel/
+      {op}_impl.py          # PyPTO kernel 实现
+      {op}_pypto_impl.py    # ModelNew 桥接类（可选）
+    tests/
+      {op}_golden.py        # PyTorch 参考实现
+      test_{op}.py          # 单算子精度测试
+      test_cases.json       # 测试用例（按需）
 src/pypto_gym/transformers/{model_name}/
   config.json               # 模型配置（含 auto_map、dtype 等）
   modeling_*.py             # 融合后网络结构（trust_remote_code 模式）
   configuration_*.py        # 模型配置类（trust_remote_code 模式）
-tests/ops/{model_name}/
-  {op}_golden.py            # PyTorch 参考实现
-  test_{op}.py              # 单算子精度测试
 modeling/transformers/{model_name}/
   ask_{model_name}.py       # 推理脚本
   bench_{model_name}.sh     # 基准测试脚本
@@ -106,7 +109,7 @@ modeling/transformers/{model_name}/
 |---------|---------|------|
 | `configuration_*.py`、`modeling_*.py`（开源库拷贝） | 保留原始 Apache 2.0，末尾追加华为修改声明 | `src/pypto_gym/transformers/qwen3_1_7b/configuration_qwen3.py` |
 | `ask_*.py`、`bench_*.sh`、`prof_*.sh`、`*.md` 等自有文件 | CANN Open Software License | `modeling/transformers/qwen3_1_7b/ask_Qwen3-1.7B.py` |
-| `*_impl.py`、`__init__.py`（PyPTO kernel） | CANN Open Software License | `ops/pypto_tensor/qwen3_1_7b/__init__.py` |
+| `*_impl.py`、`__init__.py`（PyPTO kernel） | CANN Open Software License | `ops/tensor/qwen3_1_7b/__init__.py` |
 
 > 开源库拷贝的文件必须在保留原始版权行的前提下，于末尾 `# NOTICE:` 标注华为修改。
 

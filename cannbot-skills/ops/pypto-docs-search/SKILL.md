@@ -16,8 +16,8 @@ PyPTO-Pro 资料使用 [pypto-pro-docs-search](../pypto-pro-docs-search/SKILL.md
 | 子目录 | 内容 |
 |---|---|
 | `docs/` | API / 排障 / 教程 / 安装文档 |
-| `ops/` | 算子参考实现（照着写的权威范本） |
-| `tests/` | golden / 测试 |
+| `ops/` | 算子参考实现与算子测试（各算子 `op_kernel/`、`tests/`） |
+| `tests/` | 公共测试工具与主机侧单测 |
 
 ## 准备缓存
 
@@ -34,13 +34,13 @@ python3 scripts/sync_devkit.py
 用原生 `Grep`/`Glob` 在缓存三类里按关键词发现（子串即可，`mul` 连带 `matmul`；已知 API 名传精确名如 `pypto-rms_norm` 减噪）。四类模板（`<kw>` 换成关键词）：
 
 - **API 文档名** → `Glob` pattern `**/*<kw>*.md`，path `$PYPTO_DEVKIT_DIR/docs/api/tensor_api`
-- **算子参考实现（ops）** → `Grep` pattern `<kw>`，path `$PYPTO_DEVKIT_DIR/ops/pypto_tensor`，`output_mode=content -n`
+- **算子参考实现（ops）** → `Grep` pattern `<kw>`，path `$PYPTO_DEVKIT_DIR/ops/tensor`，`output_mode=content -n`
 - **文档全文（docs）** → `Grep` pattern `<kw>`，path `$PYPTO_DEVKIT_DIR/docs`，`output_mode=content -n`
-- **golden / 测试（tests）** → `Grep` pattern `<kw>`，path `$PYPTO_DEVKIT_DIR/tests`，`output_mode=content -n`
+- **golden / 测试（tests）** → `Grep` pattern `<kw>`，path `$PYPTO_DEVKIT_DIR/ops/tensor`，`glob "**/tests/**"`，`output_mode=content -n`
 
-文档检索排除 `docs/api/pro_api/` 和 `docs/guide/` 下的 `pro/` 子树；测试检索排除 `tests/pypto_pro/`。
+文档检索排除 `docs/api/pro_api/` 和 `docs/guide/` 下的 `pro/` 子树；算子与测试检索限定 `ops/tensor`（排除 `ops/pro`）。
 
-命中后直接 `Read` 全文。高级检索（正则、大小写不敏感 `-i`、上下文 `-A/-B`、限定文件类型）直接用 `Grep`/`Glob` 的对应参数。大范围或多角度检索（找某能力的全部参考实现、跨目录定位）派 `Explore` subagent，给明确目标与范围，如"在 `$PYPTO_DEVKIT_DIR/ops/pypto_tensor` 找 attention 的融合实现"。
+命中后直接 `Read` 全文。高级检索（正则、大小写不敏感 `-i`、上下文 `-A/-B`、限定文件类型）直接用 `Grep`/`Glob` 的对应参数。大范围或多角度检索（找某能力的全部参考实现、跨目录定位）派 `Explore` subagent，给明确目标与范围，如"在 `$PYPTO_DEVKIT_DIR/ops/tensor` 找 attention 的融合实现"。
 
 ## 边界
 

@@ -10,7 +10,7 @@
 # -----------------------------------------------------------------------------------------------------------
 """LigerCrossEntropyLoss: LLaDA2 entry points over the two PyPTO Pro kernels.
 
-Exposes the same four names as the `pypto_tensor/llada2` adapter for this
+Exposes the same four names as the `ops/tensor/llada2` adapter for this
 operator, so the two backends can be swapped without touching a call site:
 
     * ``LigerCrossEntropyFunction`` -- ``torch.autograd.Function``, forward and

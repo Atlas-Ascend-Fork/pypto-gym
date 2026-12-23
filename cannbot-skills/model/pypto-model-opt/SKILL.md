@@ -54,7 +54,7 @@ python scripts/run.py finalize --work-dir $WORK
 
 Consult the reference for the stage you are entering — BEFORE acting, not after:
 
-- **Baseline preparation** (first `analyze`) → `references/experiment-protocol.md` §1 — verified baseline, repository operator discovery (`ops/pypto_tensor` tree), freezing/pinning, special paths, re-analysis.
+- **Baseline preparation** (first `analyze`) → `references/experiment-protocol.md` §1 — verified baseline, repository operator discovery (`ops/tensor` tree), freezing/pinning, special paths, re-analysis.
 - **Hypothesis formation** → `references/hypotheses.md` — suspicious patterns and cross-model mechanisms; sweep the discovery sources in `references/optimization-workflow.md` §6 before proposing.
 - **Direction and class choice** → `references/optimization-workflow.md` — scope (§1–§2), the operational loop (§6–§7), the five classes, relations, derivation, choosing rules (§3–§5).
 - **Operator work** → `references/specialist-routing.md` — delegate to the existing specialist skills; real activations for numerically sensitive candidates; on failure escalate per `references/optimization-workflow.md` §7 before deferring.

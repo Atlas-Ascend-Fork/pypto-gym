@@ -26,7 +26,7 @@ Read dynamically from the ops package (mirrors the minimax_m27 pattern):
 
 | Variable | Location | Default | Description |
 |----------|----------|---------|-------------|
-| `USE_PTO_FUSED_LAYER` | `ops.pypto_tensor.openpangu_v5_7b` | `False` | Master switch — wire the PyPTO fused decode path |
+| `USE_PTO_FUSED_LAYER` | `ops.tensor.openpangu_v5_7b` | `False` | Master switch — wire the PyPTO fused decode path |
 The modeling reads the switch at `PanguEmbeddedModel.__init__` time and lazily imports
 the heavy kernel module only when enabled, so importing the modeling alone does not
 pull in `pypto`.
@@ -55,7 +55,7 @@ before being passed in, since pypto requires contiguous tensors.
 ## Usage
 
 ```python
-import ops.pypto_tensor.openpangu_v5_7b as _pto
+import ops.tensor.openpangu_v5_7b as _pto
 _pto.USE_PTO_FUSED_LAYER = True            # enable BEFORE constructing the model
 
 # The model class is loaded through the cann-recipes PanguEmbeddedRunner, which
@@ -97,7 +97,7 @@ and still imports the cann-recipes `executor` / `module` packages
 `default_weight_loader`, `get_default_group`/`init_comm_group`) and is driven by the
 `PanguEmbeddedRunner` + `runner_settings` YAML flow. These packages are **not** part
 of pypto-gym; point `PYTHONPATH` at a `cann-recipes-infer` checkout to run it. The
-PyPTO fused kernels themselves (in `ops/pypto_tensor/openpangu_v5_7b/`) depend only
+PyPTO fused kernels themselves (in `ops/tensor/openpangu_v5_7b/`) depend only
 on `pypto` + `torch`.
 
 ## Environment
@@ -112,5 +112,5 @@ on `pypto` + `torch`.
 
 ## Related Directories
 
-- **Ops**: `ops/pypto_tensor/openpangu_v5_7b/` — PyPTO fused-layer kernels
+- **Ops**: `ops/tensor/openpangu_v5_7b/` — PyPTO fused-layer kernels
 - **End-to-end**: `modeling/transformers/openpangu_v5_7b/` — `ask_openpangu_v5_7b.py` + reference YAML

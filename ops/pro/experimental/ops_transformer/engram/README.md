@@ -345,7 +345,7 @@ ops/pro/experimental/ops_transformer/engram/
 └── README.md                            # 本文件
 
 # golden 参考实现（torch，CPU FP64 真值）位于：
-tests/ops/experimental/ops_transformer/engram/engram_golden.py
+ops/tensor/experimental/ops_transformer/engram/tests/engram_golden.py
 ```
 
 ## 使用方法

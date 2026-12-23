@@ -35,8 +35,8 @@ log = logging.getLogger("pypto-model-opt")
 
 REPO_TRANSFORMERS = "src/pypto_gym/transformers"
 # PyPTO operator tree for THIS hardware (pypto_pro serves different hardware):
-# everything under ops/pypto_tensor is searched at any depth, incl. experimental/
-OPS_TREE = os.path.join("ops", "pypto_tensor")
+# everything under ops/tensor is searched at any depth, incl. experimental/
+OPS_TREE = os.path.join("ops", "tensor")
 _REPO_MARKERS = (REPO_TRANSFORMERS, OPS_TREE)
 RUN_PY = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                       "run.py")
@@ -114,7 +114,7 @@ def analyze_implementation(model, repo):
 
 # --------------------------------------------------- repository optimization discovery
 def discover_repo_ops(repo, identities):
-    """Model-matched operator packages in the pypto_tensor tree; enable() = wirable, without = reference;
+    """Model-matched operator packages in the ops/tensor tree; enable() = wirable, without = reference;
     flag-only never auto-wired.
     """
     if not repo:
@@ -146,7 +146,7 @@ def _matched_packages(repo, identities):
         matched = [d for d in dirnames if _name_matches(d, identities)]
         for d in matched:
             rel = os.path.relpath(os.path.join(dirpath, d), base)
-            prefix = ".".join(["pypto_tensor"]
+            prefix = ".".join(["tensor"]
                               + [p for p in rel.split(os.sep) if p])
             yield os.path.join(dirpath, d), prefix, os.path.relpath(dirpath, repo)
         dirnames[:] = [d for d in dirnames if d not in matched]
@@ -221,7 +221,7 @@ def baseline_facts(repo, built, adapter_path):
          "dormant_repo_implementations": []}
     src_path = os.path.join(repo, "src") if repo else None
     # post-PR#840: operators import from ops/ as the namespace package
-    # pypto_tensor.* — <repo>/ops must be importable alongside src/
+    # tensor.* — <repo>/ops must be importable alongside src/
     ops_path = os.path.join(repo, "ops") \
         if repo and os.path.isdir(os.path.join(repo, OPS_TREE)) else None
     wiring_paths = [p for p in (src_path, ops_path) if p]
