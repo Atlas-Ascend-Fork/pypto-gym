@@ -1,28 +1,28 @@
 # PyPTO-Gym Tests
 
-本目录包含 pypto-gym 的算子测试与测试公共层。Tensor 算子和部分 Pro 算子在 `tests/ops/` 下测试；带 `op_kernel/` 的 Pro 算子也会将测试放在算子自己的 `tests/` 中，需要显式指定路径。例如：
+本目录包含 pypto-gym 的测试公共层与 Pro 测试桥。Tensor 算子测试位于算子自己的 `tests/` 下（`ops/tensor/**/tests/`），Pro 算子测试位于 `ops/pro/**/tests/`；`tests/ops/tensor/common_utils/` 存放公共测试工具，`tests/ops/utils/` 与 `tests/ops/pro/` 提供共享比较逻辑及 Pro 测试桥。例如：
 
 | Kernel 实现 | 对应测试 |
 |---|---|
-| [ops/pypto_tensor/arctic/sum_lstm.py](../ops/pypto_tensor/arctic/sum_lstm.py) | [ops/arctic/test_sum_lstm.py](ops/arctic/test_sum_lstm.py) |
-| [ops/pypto_tensor/qat/qat_impl.py](../ops/pypto_tensor/qat/qat_impl.py) | [ops/qat/test_qat.py](ops/qat/test_qat.py) |
-| [ops/pypto_tensor/glm_v4_5/glm_*_impl.py](../ops/pypto_tensor/glm_v4_5/) | [ops/glm_v4_5/test_glm_*.py](ops/glm_v4_5/) |
-| [ops/pypto_tensor/deepseek_v32_exp/*_impl.py](../ops/pypto_tensor/deepseek_v32_exp/) | [ops/deepseek_v32_exp/test_*.py](ops/deepseek_v32_exp/) |
-| [ops/pypto_tensor/qwen3_1_7b/qwen3_*.py](../ops/pypto_tensor/qwen3_1_7b/) | [ops/qwen3_1_7b/test_*.py](ops/qwen3_1_7b/) |
-| [ops/pypto_tensor/qwen3_next/gated_delta_rule_impl.py](../ops/pypto_tensor/qwen3_next/gated_delta_rule_impl.py) | [ops/qwen3_next/test_gated_delta_rule_qwen3_next.py](ops/qwen3_next/test_gated_delta_rule_qwen3_next.py) |
+| [ops/tensor/arctic/op_kernel/sum_lstm.py](../ops/tensor/arctic/op_kernel/sum_lstm.py) | [ops/tensor/arctic/tests/test_sum_lstm.py](../ops/tensor/arctic/tests/test_sum_lstm.py) |
+| [ops/tensor/qat/op_kernel/qat_impl.py](../ops/tensor/qat/op_kernel/qat_impl.py) | [ops/tensor/qat/tests/test_qat.py](../ops/tensor/qat/tests/test_qat.py) |
+| [ops/tensor/glm_v4_5/op_kernel/glm_*_impl.py](../ops/tensor/glm_v4_5/op_kernel/) | [ops/tensor/glm_v4_5/tests/test_glm_*.py](../ops/tensor/glm_v4_5/tests/) |
+| [ops/tensor/deepseek_v32_exp/op_kernel/*_impl.py](../ops/tensor/deepseek_v32_exp/op_kernel/) | [ops/tensor/deepseek_v32_exp/tests/test_*.py](../ops/tensor/deepseek_v32_exp/tests/) |
+| [ops/tensor/qwen3_1_7b/rope/op_kernel/rrms_norm_rope_impl.py](../ops/tensor/qwen3_1_7b/rope/op_kernel/rrms_norm_rope_impl.py) | [ops/tensor/qwen3_1_7b/rope/tests/test_rms_norm_rope.py](../ops/tensor/qwen3_1_7b/rope/tests/test_rms_norm_rope.py) |
+| [ops/tensor/qwen3_next/op_kernel/gated_delta_rule_impl.py](../ops/tensor/qwen3_next/op_kernel/gated_delta_rule_impl.py) | [ops/tensor/qwen3_next/tests/test_gated_delta_rule_qwen3_next.py](../ops/tensor/qwen3_next/tests/test_gated_delta_rule_qwen3_next.py) |
 
 
 ## 运行方式
 
 ```bash
 # 运行指定模型的所有算子
-pytest tests/ops/arctic -v --forked
+pytest ops/tensor/arctic/tests -v --forked
 
 # 运行单个算子用例文件
-pytest tests/ops/glm_v4_5/test_glm_gate.py -v
+pytest ops/tensor/glm_v4_5/tests/test_glm_gate.py -v
 
 # Select the NPU device.
-pytest tests/ops/arctic -v --forked --device 0
+pytest ops/tensor/arctic/tests -v --forked --device 0
 ```
 
 ## 标记（markers）

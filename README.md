@@ -2,6 +2,10 @@
 
 ## 🔥最新动态
 
+- 2026/12：
+  - **新增pro算子**：DeepSeek V4.1 新增 Megakernel 系列算子 `mega_mla`、`mega_compressor`、`mega_reindex`、`mega_full_index`；GLM 新增 `sparse_flash_mla`算子；Step-5-Preview 新增 `sparse_decode_attention`算子；Ling 3.1 Flash 新增 `flash_kda`、`fused_recurrent_kda` 二进制交付算子；新增 `conv2d`卷积算子。
+  - **离线二进制交付**：Pro 算子支持离线二进制交付；支持通过 ACLNN 接口及 Torch 绑定直接调用预编译产物，无需在运行环境重新编译设备 kernel。
+  - **目录结构整改**：Tensor 算子和测试用例统一迁移至 `ops/tensor/`，Pro 算子统一迁移至 `ops/pro/`。
 - 2026/10：PyPTO-Gym 仓的路径结构近期将做一定范围内的重构，重构后的目标旨在将 PyPTO-Gym 构建成 “PyPTO 算子的 Agent 语料基地及算子最佳实践查找基地”，当前任务仍在进行中，更多信息参见 [重构内容](docs/build-guide.md)。
 - 2026/06：PyPTO-Gym 项目首次上线，本仓原为 [PyPTO](https://gitcode.com/cann/pypto) 仓的 `models` 目录，现已拆分为独立仓，与主仓解耦演进。
 
